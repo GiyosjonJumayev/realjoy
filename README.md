@@ -25,6 +25,8 @@ All three share one live database, so a review posted on a phone shows up on the
 - **QR check-in** uses a code that changes daily per venue (`dailyCode()`); yesterday's code or another venue's code is rejected.
 - **Live crowd and status** (`app/js/live.js`): each place shows whether it is open, partly open or closed today, and how busy it is right now (Quiet, Some people, Busy, Packed). The status comes from the owner, who posts it from the dashboard and must re-confirm it each day; yesterday's status is never shown as today's. Crowd level comes from reports by people proven to be at the place: guests who checked in with this booking, or visitors whose live location is within 1 km. Reports older than 3 hours are ignored, newer ones count more (one-hour half-life), one report per person every 30 minutes, and the page says when guests contradict the owner. With no recent reports it falls back to an estimate from tonight's bookings, labelled as an estimate, and otherwise says nobody has reported. Travellers can sort by "Quietest now".
 - **Guarantee rule**: on only while the deposit is at least 1 000 000 UZS and the last proof video is under 7 days old.
+- **Guaranteed booking**: every booking gets a code (`RJ-…`) and a confirmation screen listing what it promises. The payment is held by RealJoy and released to the place at check-in. If the place can't take the guest on arrival (no room, closed, asks for more money), the guest proves they came with a photo whose GPS and capture time put them at the place on the arrival day, and gets the full payment back, plus 20% from the owner's deposit when the booking was guaranteed. The owner can dispute, an admin approves the refund (only the 20% extra comes out of the deposit), and the trip shows guaranteed places with free rooms nearby to rebook. A guaranteed booking also keeps the "matches its listing" refund of up to 20%. Code: `app/js/booking.js`.
+- **Verified visit reviews**: only a guest whose booking was checked in (daily QR or photo location) can post a review, checked again when the review is saved. Each review carries a Verified visit badge with the stay date and how the guest checked in, and the place shows the average of verified visits only.
 
 **Sample**
 - Past reviews, past refunds, visit counts and proof-video dates (seeded by `seedData()`).
@@ -61,7 +63,7 @@ python3 tests/e2e.py            # screenshots go to tests/screenshots/
 # CHROMIUM_PATH=/path/to/chrome python3 tests/e2e.py   to use an already installed Chromium
 ```
 
-They cover 68 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page and only one review per stay; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner proof video recorded in the app with a fake test camera and GPS, blocked when location is off or away from the place; owner photo approval for a real photo from today and denial for old, AI-labelled, edited, PNG, no-camera-data, wrong-place and AI-looking photos; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
+They cover 111 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page with its Verified visit badge, only one review per stay, and no review without check-in; guaranteed booking terms, the confirmation and booking code, payment held until check-in; a "couldn't take my booking" claim refused for a photo taken elsewhere and accepted for one at the place, the refund paid with only the extra taken from the deposit, and rebooking a guaranteed place nearby; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner proof video recorded in the app with a fake test camera and GPS, blocked when location is off or away from the place; owner photo approval for a real photo from today and denial for old, AI-labelled, edited, PNG, no-camera-data, wrong-place and AI-looking photos; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
 
 ## Structure
 
@@ -75,6 +77,7 @@ app/
   js/owner.js        owner dashboard
   js/verify.js       owner photo authenticity checks and in-app video recorder with GPS
   js/admin.js        admin console
+  js/booking.js      guaranteed booking: terms, confirmation, booking not honoured with refund and rebooking, Verified visit badge
   js/main.js         router, role picker, render scheduling
   img/               venue photos, demo guest photos with EXIF GPS, demo proof video with GPS metadata
 tests/e2e.py

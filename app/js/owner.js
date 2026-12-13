@@ -34,6 +34,7 @@ function oOverview(v) {
       <div class="card kpi"><div class="n">${tr.avg ? tr.avg.toFixed(1) : '–'}</div><div class="l">Verified rating, ${tr.ver} reviews</div></div>
       <div class="card kpi"><div class="n">${uzs(s.deposit)}</div><div class="l">Deposit held</div></div>
     </div>
+    ${liveOwnerCard(v)}
     <div class="grid g-wide mt16">
       <div class="card"><h3>How your score is worked out</h3>${tr.parts.map(p => `<div class="factor"><span>${esc(p.label)} <span class="faint tiny">${p.w}%</span></span><b>${p.v ?? '–'}</b><div class="bar"><i style="width:${p.v ?? 0}%;background:var(--${tone(p.v) === 'good' ? 'pine' : tone(p.v) === 'warn' ? 'apricot' : 'cherry'})"></i></div><div class="why">${esc(p.why)}</div></div>`).join('')}</div>
       <div class="card"><h3>What would raise it most</h3>${weak.map(p => `<div class="finding"><span class="dot ${tone(p.v) === 'good' ? 'good' : tone(p.v) === 'warn' ? 'warn' : 'bad'}"></span><div><b>${esc(p.label)}: ${p.v}</b><span>${esc(tips[p.key])}</span></div></div>`).join('')}

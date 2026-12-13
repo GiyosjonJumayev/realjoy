@@ -25,7 +25,7 @@ function oOverview(v) {
   const books = Store.list('bookings').filter(b => b.venueId === v.id);
   const upcoming = books.filter(b => b.status === 'booked').length;
   const weak = tr.parts.filter(p => p.v != null).sort((a, b) => a.v - b.v).slice(0, 2);
-  const tips = { photo: 'Upload a fresh photo of the place as it looks now, and update listing photos that show another season.', fresh: 'Record this week\'s proof video with today\'s challenge code.', ratings: 'Reply to reviews and fix what guests mention most.', gaps: 'Change your listing so it promises only what guests will actually find.', activity: 'Ask every guest to scan your QR code at reception.' };
+  const tips = { photo: 'Take a photo of the place today and get it approved, and update listing photos that show another season.', fresh: 'Record this week\'s proof video with today\'s challenge code.', ratings: 'Reply to reviews and fix what guests mention most.', gaps: 'Change your listing so it promises only what guests will actually find.', activity: 'Ask every guest to scan your QR code at reception.' };
   return `<h1>${esc(v.name)}</h1><p class="sub">${esc(v.place)}</p>
     <div class="note ${g.on ? 'good' : 'warn'} mt16"><strong>${g.on ? 'Your money-back guarantee is on' : 'Your money-back guarantee is paused'}</strong>${g.on ? 'Guaranteed places appear first when families filter for it.' : 'Fix this to get it back: ' + esc(g.reasons.join('; ')) + '.'}</div>
     <div class="grid g4 mt16">
@@ -41,16 +41,17 @@ function oOverview(v) {
     </div>`;
 }
 function oProof(v) {
-  const s = vstate(v.id), ch = s.challenge || {}, V = O.video, P = O.photo;
+  const s = vstate(v.id), ch = s.challenge || {}, V = O.video;
   const qr = qrDataUrl(qrText(v.id), 6);
-  return `<h1>Proof and check-in</h1><p class="sub">Families trust what you can prove. Everything here is checked from the file itself, not from what you type.</p>
+  return `<h1>Proof and check-in</h1><p class="sub">Families trust what you can prove. Everything here is checked from the camera, GPS and file itself, not from what you type.</p>
+  ${oPhotoCard(v, s)}
   <div class="grid g2 mt16">
     <div class="card"><h3>Weekly proof video <small>last passed ${esc(ago(s.lastVideoAt))}</small></h3>
       <p class="small muted">Write today's code on paper, then film a short walk through the place: entrance, a room, and anything your listing promises, like the pool. Show the code on camera.</p>
       <div class="row between mt12"><span class="code" id="chcode">${esc(ch.code || '—')}</span><button class="btn quiet small" onclick="oNewCode('${v.id}')">New code</button></div>
       <p class="faint tiny mt4">Issued ${esc(ago(ch.issuedAt))}. A new code each time means an old or generated video can't pass.</p>
-      ${V && V.busy ? '' : `<div class="row wrap mt12"><button class="btn" id="recvideo" onclick="oRecord('${v.id}')">${icon('video')}Record proof video</button>
-        ${v.id === 'sohil' ? `<button class="btn quiet" id="democlip" onclick="oRunVideo('${v.id}','demo')">Use demo clip</button>` : ''}</div>`}
+      <div class="rules mt12"><div>${icon('video')}<span><b>Recorded in the app.</b> Video files can't be uploaded.</span></div><div>${icon('pin')}<span><b>GPS on the whole time,</b> within 1 km of your place.</span></div></div>
+      ${V && V.busy ? '' : `<button class="btn mt12" id="recstart" onclick="vOpenRecorder('${v.id}')">${icon('video')}Record proof video</button>`}
       ${V ? oVideoResult(V) : ''}
     </div>
     <div class="card"><h3>Today's check-in QR <small>changes daily</small></h3>
@@ -65,13 +66,46 @@ function oProof(v) {
       <img src="${esc(todayPhoto(v.id))}" alt="Current photo shown to guests" style="border-radius:10px;width:100%;height:220px;object-fit:cover"></div>
   </div>`;
 }
-const oStep = s => `<li><span class="st">${s.state === 'done' ? `<span style="color:var(--pine)">${icon('check')}</span>` : s.state === 'fail' ? `<span style="color:var(--cherry)">${icon('x')}</span>` : s.state === 'warn' ? `<span style="color:var(--apricot)">${icon('alert')}</span>` : s.state === 'run' ? '<span class="spin"></span>' : '<span class="faint">·</span>'}</span><div><b>${esc(s.label)}</b>${s.text ? `<div class="small muted">${esc(s.text)}</div>` : ''}</div></li>`;
+function oPhotoCard(v, s) {
+  const P = O.photo, fresh = s.todayPhotoAt && dayKey(s.todayPhotoAt) === dayKey();
+  const verdict = P && P.done ? `<div class="verdict ${P.ok ? 'good' : 'bad'}" id="photoverdict">${icon(P.ok ? 'check' : 'x')}<div><strong>${P.ok ? 'Photo approved' : 'Photo denied'}</strong>${P.ok ? 'It is now the photo families see as "today" on your page.' : esc(P.why) + (P.reasons.length > 1 ? ` (${P.reasons.length - 1} more problem${P.reasons.length > 2 ? 's' : ''} below.)` : '') + ' It was not added to your page.'}</div></div>` : '';
+  const log = (s.photoLog || []);
+  return `<div class="card mt16" id="photocard"><h3>Today's photo of your place <small>${fresh ? 'approved ' + esc(ago(s.todayPhotoAt)) : 'not updated today'}</small></h3>
+    <div class="grid g-wide">
+      <div>
+        <p class="small muted">Families see this photo next to your ads. Only a real photo taken today at your place is approved.</p>
+        <div class="rules mt12">
+          <div>${icon('camera')}<span><b>Straight from your camera.</b> Not a screenshot, download or edited copy.</span></div>
+          <div>${icon('clock')}<span><b>Taken today,</b> ${esc(fmtDay(now()))}.</span></div>
+          <div>${icon('pin')}<span><b>At your place,</b> with location on.</span></div>
+          <div>${icon('shield')}<span><b>Not AI-generated.</b> AI images are always denied.</span></div>
+        </div>
+        ${P && P.busy ? '' : `<div class="row wrap mt12">
+          <label class="btn" style="cursor:pointer" id="takephoto">${icon('camera')}Take photo now<input type="file" accept="image/jpeg,image/*" capture="environment" class="hidden" id="photocam" onchange="vCheckPhoto('${v.id}',this.files[0]);this.value=''"></label>
+          <label class="btn quiet" style="cursor:pointer">${icon('upload')}Choose from gallery<input type="file" accept="image/jpeg,image/*" class="hidden" id="photofile" onchange="vCheckPhoto('${v.id}',this.files[0]);this.value=''"></label></div>`}
+        ${verdict ? '<div class="mt12">' + verdict + '</div>' : ''}
+        ${P ? `<div class="photocheck mt12">${P.preview ? `<img src="${P.preview}" alt="Photo being checked">` : ''}<ul class="checklist">${P.steps.map(oStep).join('')}</ul></div>` : ''}
+        <details class="limits mt12"><summary>What these checks can and can't prove</summary>
+          <p>We read the camera data, capture time and GPS saved in the file, look for AI labels (Content Credentials and IPTC tags that ChatGPT, Gemini, Firefly and others add), and ask an AI model to look for signs of a generated or edited image.</p>
+          <p>No tool can spot every AI image or every edited file. Someone with technical skill can remove AI labels or write fake camera data. That's why photos must also be taken today at your place, proof videos are recorded live with GPS and a fresh code, and guests can report a place that doesn't match.</p></details>
+      </div>
+      <div><img src="${esc(todayPhoto(v.id))}" alt="Current photo shown to guests" class="today-ph">
+        <div class="row between mt8"><span class="small muted">Shown to families now</span>${fresh ? `<span class="tag good">${icon('check')}Verified today</span>` : '<span class="tag">Older photo</span>'}</div>
+        ${log.length ? `<div class="small muted mt12">Recent uploads</div><div class="plog" id="photolog">${log.map(l => `<div class="${l.ok ? 'ok' : 'no'}" title="${esc(l.reason)}">${l.thumb ? `<img src="${l.thumb}" alt="">` : ''}<span class="tag ${l.ok ? 'good' : 'bad'}">${l.ok ? 'Approved' : 'Denied'}</span><span class="tiny faint">${esc(ago(l.at))}</span></div>`).join('')}</div>` : ''}
+      </div>
+    </div></div>`;
+}
+const oStep = s => `<li class="${s.state}"><span class="st">${s.state === 'done' ? `<span style="color:var(--pine)">${icon('check')}</span>` : s.state === 'fail' ? `<span style="color:var(--cherry)">${icon('x')}</span>` : s.state === 'warn' ? `<span style="color:var(--apricot)">${icon('alert')}</span>` : s.state === 'run' ? '<span class="spin"></span>' : '<span class="faint">·</span>'}</span><div><b>${esc(s.label)}</b>${s.text ? `<div class="small muted">${esc(s.text)}</div>` : ''}</div></li>`;
 function oVideoResult(V) {
   return `<ul class="checklist mt16">${V.steps.map(oStep).join('')}</ul>
+    ${V.url && !V.busy ? `<video class="recplay mt8" src="${V.url}" controls playsinline muted aria-label="Your recorded video"></video>` : ''}
     ${V.frames ? `<div class="frames">${V.frames.map(f => `<img src="${f.dataUrl}" alt="Frame at ${f.t.toFixed(1)} s">`).join('')}</div>` : ''}
-    ${V.done ? `<div class="note ${V.passed ? 'good' : 'bad'} mt12"><strong>${V.passed ? 'Video accepted' : 'Video not accepted'}</strong>${esc(V.summary)}</div>` : ''}`;
+    ${V.done ? `<div class="note ${V.passed ? 'good' : 'bad'} mt12" id="videoverdict"><strong>${V.passed ? 'Video accepted' : 'Video not accepted'}</strong>${esc(V.summary)}</div>` : ''}`;
 }
 async function oNewCode(id) { const code = 'RJ-' + String(Math.floor(1000 + Math.random() * 9000)); await Store.patch('venues', id, { challenge: { code, issuedAt: now() } }); O.video = null; toast('New code: ' + code); }
+async function oFinishVideo(id, passed, summary, extra = {}) {
+  O.video.busy = false; O.video.done = true; O.video.passed = passed; O.video.summary = summary; App.render();
+  if (passed) await Store.patch('venues', id, { lastVideoAt: now(), lastVideo: { passed: true, at: now(), summary: 'Recorded in the app with GPS on at the venue, challenge code seen', ...extra } });
 async function oRecord(id) {
   const code = (vstate(id).challenge || {}).code;
   const r = await Cam.open({ kind: 'video', title: 'Proof video', hint: 'Walk through the entrance, a room and the pool. Show the code on paper.', overlay: `<div class="tiny">Show this code on paper</div><div class="code">${esc(code)}</div>` });

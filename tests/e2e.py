@@ -19,6 +19,7 @@ const mk = async (prompt, opts) => { window.__aiCalls.push({kind: prompt.slice(0
   if (prompt.includes('did not match its listing')) { const bad = prompt.includes('Sohil'); return bad
     ? {match:45, confirmed:true, confidence:84, findings:[{status:'problem',title:'Pool closed',detail:'Snow on loungers, no swimming.'}], summary:'The pool promised as open daily was closed during the stay.'}
     : {match:90, confirmed:false, confidence:80, findings:[{status:'ok',title:'Matches listing',detail:'Pool open and heated.'}], summary:'The photo shows the place as advertised.'}; }
+  if (prompt.includes('real, unedited photograph')) return window.__photoAI || {ai_generated:7, screen_or_print:false, edited:false, signs:['Natural noise and lighting'], summary:'Looks like an ordinary phone photo.'};
   if (prompt.includes('verification walkthrough')) return {code_visible:true, code_read:'RJ-4817', same_place:83, screen_or_fake_signs:'', findings:[{status:'ok',title:'Code shown on paper',detail:'Readable in later frames.'}]};
   if (prompt.includes('likely this hotel review is fake')) { const fake = /universe|Perfect perfect/.test(prompt); return fake ? {score:93,label:'likely_fake',reasons:['No stay','Generic superlatives']} : {score:8,label:'genuine',reasons:['Verified stay','Specific details']}; }
   return {};
@@ -30,8 +31,35 @@ results, errors = [], []
 def check(n, c): results.append((n, bool(c)))
 def txt(p, sel='#root'): return p.inner_text(sel).replace('\xa0',' ')
 
+# ---------- photo fixtures for the owner's "today's photo" check, built fresh so "today" is always today ----------
+import datetime, io, piexif
+from PIL import Image
+FIX = os.path.join(OUT, 'fixtures'); os.makedirs(FIX, exist_ok=True)
+SOHIL = (41.6352, 70.0102); TASHKENT = (41.3111, 69.2797)
+def _dms(x):
+    x = abs(x); d = int(x); m = int((x - d) * 60); s = round(((x - d) * 60 - m) * 60 * 100)
+    return ((d, 1), (m, 1), (s, 100))
+def make_photo(name, when=None, gps=SOHIL, camera=True, xmp=None, fmt='JPEG', src='3b.jpg'):
+    im = Image.open(os.path.join(SITE, 'img', src)).convert('RGB')
+    path = os.path.join(FIX, name)
+    if fmt != 'JPEG': im.save(path, fmt); return path
+    when = when or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))) - datetime.timedelta(minutes=3)
+    ex = {'0th': {}, 'Exif': {}, 'GPS': {}}
+    if camera:
+        ex['0th'] = {piexif.ImageIFD.Make: b'samsung', piexif.ImageIFD.Model: b'SM-S928B', piexif.ImageIFD.Software: b'S928BXXU2AXK1'}
+        ex['Exif'] = {piexif.ExifIFD.DateTimeOriginal: when.strftime('%Y:%m:%d %H:%M:%S').encode(), piexif.ExifIFD.OffsetTimeOriginal: b'+05:00',
+                      piexif.ExifIFD.ExposureTime: (1, 120), piexif.ExifIFD.FNumber: (18, 10), piexif.ExifIFD.ISOSpeedRatings: 50, piexif.ExifIFD.FocalLength: (630, 100)}
+        if gps: ex['GPS'] = {piexif.GPSIFD.GPSLatitudeRef: b'N', piexif.GPSIFD.GPSLatitude: _dms(gps[0]), piexif.GPSIFD.GPSLongitudeRef: b'E', piexif.GPSIFD.GPSLongitude: _dms(gps[1])}
+    buf = io.BytesIO(); im.save(buf, 'JPEG', quality=85, exif=piexif.dump(ex) if camera else b''); data = buf.getvalue()
+    if xmp:  # an XMP APP1 segment right after SOI, as AI tools write it
+        payload = b'http://ns.adobe.com/xap/1.0/\x00' + xmp.encode()
+        data = data[:2] + b'\xff\xe1' + (len(payload) + 2).to_bytes(2, 'big') + payload + data[2:]
+    open(path, 'wb').write(data); return path
+
 with sync_playwright() as pw:
-    br = pw.chromium.launch()
+    # CHROMIUM_PATH lets the suite use a preinstalled browser; the fake-media flags give getUserMedia a test camera
+    br = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,
+                            args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
     ctx = br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
     ctx.add_init_script(MOCK)
     p = ctx.new_page()
@@ -189,7 +217,8 @@ with sync_playwright() as pw:
     op.screenshot(path=f'{OUT}/13c_live_video_result.png', full_page=True)
     ob.close()
     # ---------- OWNER ----------
-    d = br.new_page(viewport={'width': 1440, 'height': 900})
+    dctx = br.new_context(viewport={'width': 1440, 'height': 900}, geolocation={'latitude': SOHIL[0], 'longitude': SOHIL[1], 'accuracy': 12}, permissions=['geolocation', 'camera'])
+    d = dctx.new_page()
     d.on('console', lambda m: m.type == 'error' and errors.append('console(d): ' + m.text))
     d.on('pageerror', lambda e: errors.append('pageerror(d): ' + str(e)))
     d.add_init_script(MOCK)
@@ -201,10 +230,19 @@ with sync_playwright() as pw:
     d.screenshot(path=f'{OUT}/12_owner_overview.png', full_page=True)
     d.click('#otab-proof'); d.wait_for_timeout(200)
     check('QR rendered', d.evaluate("(()=>{const i=document.getElementById('qrimg');return !!i&&i.naturalWidth>0})()"))
-    d.click('#democlip'); d.wait_for_timeout(5000)
+    check('video: no file upload offered', d.locator('input[type=file][accept*=video]').count() == 0)
+    d.evaluate('window.__recMin = 2')
+    d.click('#recstart')
+    d.wait_for_selector('#recgps.ok', timeout=10000); d.wait_for_function("!document.getElementById('recbtn').disabled", timeout=10000)
+    check('recorder: GPS at venue shown', 'GPS on' in d.inner_text('#recgps') and 'your place' in d.inner_text('#recgps'))
+    d.click('#recbtn'); d.wait_for_timeout(1000)
+    check('recorder: stop locked before minimum length', d.locator('#recbtn').is_disabled())
+    d.wait_for_timeout(2600); d.screenshot(path=f'{OUT}/13a_owner_recording.png')
+    d.click('#recbtn'); d.wait_for_selector('#videoverdict', timeout=20000)
     t = txt(d)
-    check('video: GPS from file at venue', 'Taken at Sohil View Hotel' in t or 'm from Sohil View' in t)
-    check('video: frames extracted', d.locator('.frames img').count() == 4)
+    check('video: recorded in app', 'Recorded live in the RealJoy app' in t)
+    check('video: GPS on at venue the whole time', 'of Sohil View Hotel' in t and 'GPS reading' in t)
+    check('video: frames taken from the live camera', d.locator('.frames img').count() >= 2)
     check('video accepted', 'Video accepted' in t)
     d.screenshot(path=f'{OUT}/13_owner_video.png', full_page=True)
     d.click('#otab-deposit'); d.wait_for_timeout(100); d.click('#topup'); d.wait_for_timeout(200)
@@ -216,6 +254,50 @@ with sync_playwright() as pw:
     d.locator('input[aria-label^="Reply to"]').first.fill('Sorry Nodira, we now mark the pool as closed for winter.')
     d.locator('.review >> text=Reply').first.click(); d.wait_for_timeout(200)
     check('owner reply saved', 'Your reply' in txt(d))
+    # ---------- today's photo: approve only a real camera photo taken today at the place ----------
+    def upload(path, ai=None):
+        d.click('#otab-proof'); d.wait_for_timeout(150)
+        d.evaluate('a => window.__photoAI = a', ai)
+        n = len(d.evaluate('window.__aiCalls'))
+        d.set_input_files('#photofile', path); d.wait_for_selector('#photoverdict', timeout=15000); d.wait_for_timeout(200)
+        return txt(d, '#photocard'), d.evaluate('window.__aiCalls').__len__() - n
+    t, calls = upload(make_photo('ok.jpg'))
+    check('photo: real camera photo from today approved', 'Photo approved' in t and 'samsung SM-S928B' in t and 'Taken at' in t)
+    check('photo: AI looked at it, then compared with listing', calls == 2)
+    check('photo: shown to guests as verified today', 'Verified today' in t and d.evaluate("!!vstate('sohil').todayPhoto && vstate('sohil').todayPhoto.startsWith('data:')"))
+    d.screenshot(path=f'{OUT}/21_photo_approved.png', full_page=True)
+    t, _ = upload(make_photo('nogps.jpg', gps=None))
+    check("photo: no GPS in file -> phone's location used", 'Photo approved' in t and "used your phone's location" in t)
+    t, _ = upload(make_photo('old.jpg', when=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))) - datetime.timedelta(days=3)))
+    check('photo: taken 3 days ago -> denied', 'Photo denied' in t and 'Only photos taken today' in t)
+    t, calls = upload(os.path.join(SITE, 'img', '3a.jpg'))
+    check('photo: no camera data (AI image) -> denied', 'Photo denied' in t and 'no camera data' in t and calls == 0)
+    d.screenshot(path=f'{OUT}/22_photo_denied_nocamera.png', full_page=True)
+    t, _ = upload(make_photo('ai-label.jpg', xmp='<x:xmpmeta><rdf:Description Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/></x:xmpmeta>'))
+    check('photo: IPTC/C2PA AI label -> denied', 'Photo denied' in t and 'labelled as AI-generated' in t)
+    t, _ = upload(make_photo('edited.jpg', xmp='<x:xmpmeta><rdf:Description xmp:CreatorTool="Adobe Photoshop 25.0"/></x:xmpmeta>'))
+    check('photo: saved by an editor -> denied', 'Photo denied' in t and 'Photoshop' in t)
+    t, _ = upload(make_photo('render.png', fmt='PNG'))
+    check('photo: PNG -> denied', 'Photo denied' in t and 'PNG' in t)
+    t, _ = upload(make_photo('far.jpg', gps=TASHKENT))
+    check('photo: taken in Tashkent -> denied', 'Photo denied' in t and 'km away' in t)
+    t, _ = upload(make_photo('looks-ai.jpg'), ai={'ai_generated': 91, 'screen_or_print': False, 'edited': False, 'signs': ['Warped railings', 'Garbled sign text'], 'summary': 'Looks generated.'})
+    check('photo: AI vision says generated -> denied', 'Photo denied' in t and '91% likely AI-generated' in t)
+    d.screenshot(path=f'{OUT}/23_photo_denied_ai.png', full_page=True)
+    check('photo: upload history lists recent approvals and denials', d.locator('#photolog > div').count() == 6 and d.locator('#photolog .tag.bad').count() >= 4)
+    check('photo: denied photo did not replace the approved one', d.evaluate("vstate('sohil').todayPhotoCheck.camera").startswith('samsung'))
+    # ---------- recorder blocked without GPS, and away from the place ----------
+    for label, kw in [('no-gps', {}), ('far', {'geolocation': {'latitude': TASHKENT[0], 'longitude': TASHKENT[1], 'accuracy': 20}, 'permissions': ['geolocation', 'camera']})]:
+        gctx = br.new_context(viewport={'width': 390, 'height': 844}, **kw); g = gctx.new_page(); g.add_init_script(MOCK)
+        g.on('pageerror', lambda e: errors.append('pageerror(g): ' + str(e)))
+        g.goto(URL + '#owner-sohil'); g.wait_for_timeout(300); g.click('#otab-proof'); g.wait_for_timeout(150); g.click('#recstart')
+        if label == 'no-gps':
+            g.wait_for_selector('#recblocktitle', timeout=15000)
+            check('recorder: location off -> recording blocked', 'Turn on location' in g.inner_text('#recblocktitle') and g.locator('#recbtn').is_disabled())
+        else:
+            g.wait_for_selector('#recgps.bad', timeout=10000); g.wait_for_timeout(1500)
+            check('recorder: away from the place -> recording blocked', g.locator('#recbtn').is_disabled() and 'km from' in g.inner_text('#rechint'))
+        g.screenshot(path=f'{OUT}/24_recorder_{label}.png'); gctx.close()
     d.click('#otab-reports'); d.wait_for_timeout(100)
     d.screenshot(path=f'{OUT}/14_owner_reports.png', full_page=True)
     # ---------- ADMIN ----------

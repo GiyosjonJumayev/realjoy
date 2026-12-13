@@ -271,7 +271,18 @@ function parseTiff(v, t) {
   const out = {}; const t0 = ifd(t + u32(t + 4));
   if (t0[0x010F]) out.make = ascii(t0[0x010F]);
   if (t0[0x0110]) out.model = ascii(t0[0x0110]);
-  if (t0[0x8769]) { const ex = ifd(t + u32(t0[0x8769].at)); const tg = ex[0x9003] || ex[0x9004]; if (tg) out.date = exifDate(ascii(tg)); }
+  if (t0[0x0131]) out.software = ascii(t0[0x0131]);
+  if (t0[0x8769]) {
+    const ex = ifd(t + u32(t0[0x8769].at)); const tg = ex[0x9003] || ex[0x9004];
+    const off = ex[0x9011] || ex[0x9012]; // OffsetTimeOriginal / OffsetTimeDigitized, e.g. "+05:00"
+    if (tg) out.date = exifDate(ascii(tg), off ? ascii(off) : null);
+    out.original = !!ex[0x9003];
+    // exposure settings a camera writes on every shot: exposure time, f-number, ISO, focal length
+    out.exposure = [0x829A, 0x829D, 0x8827, 0x920A].filter(k => ex[k]).length;
+    if (ex[0x829A]) { const p = t + u32(ex[0x829A].at), n = u32(p), d = u32(p + 4); if (n && d) out.shutter = n >= d ? (n / d).toFixed(1) + ' s' : '1/' + Math.round(d / n) + ' s'; }
+    if (ex[0x829D]) { const p = t + u32(ex[0x829D].at), n = u32(p), d = u32(p + 4); if (d) out.fnum = 'f/' + +(n / d).toFixed(1); }
+    if (ex[0x8827]) out.iso = u16(ex[0x8827].at);
+  }
   if (t0[0x8825]) {
     const g = ifd(t + u32(t0[0x8825].at));
     if (g[2] && g[4]) {
@@ -284,9 +295,10 @@ function parseTiff(v, t) {
   }
   return out;
 }
-function exifDate(s) { // "2026:12:07 14:20:11" (camera local time = Tashkent)
+function exifDate(s, offset) { // "2026:12:07 14:20:11" in camera local time; Tashkent (+05:00) unless the file says otherwise
   const m = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s); if (!m) return null;
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 5, +m[5], +m[6]);
+  const o = /^([+-])(\d\d):?(\d\d)/.exec(offset || ''); const offMin = o ? (o[1] === '-' ? -1 : 1) * (+o[2] * 60 + +o[3]) : 300;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - offMin * 6e4;
 }
 function readVideoMeta(buf) { // ISO 6709 location (Apple QuickTime / ©xyz) + creation time
   const bytes = new Uint8Array(buf); const out = {};

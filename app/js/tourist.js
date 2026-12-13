@@ -91,7 +91,7 @@ function tPlace(id) {
     <div class="compare" id="cmp" style="--cut:50%">
       <img src="${esc(todayPhoto(id))}" alt="Recent photo of ${esc(v.name)}"><img class="ad" src="${v.ad}" alt="Advertised photo of ${esc(v.name)}">
       <div class="divider"></div><div class="knob">${icon('drag')}</div>
-      <span class="lbl l">In their ads</span><span class="lbl r">Recent, ${esc(ago(s.todayPhotoAt || s.lastVideoAt))}</span>
+      <span class="lbl l">In their ads</span><span class="lbl r">${s.todayPhotoCheck && s.todayPhotoAt ? "Verified photo" : "Recent"}, ${esc(ago(s.todayPhotoAt || s.lastVideoAt))}</span>
       <span class="hint">Drag to compare</span>
       <input type="range" min="0" max="100" value="50" aria-label="Compare advertised photo with recent photo" oninput="$('#cmp').style.setProperty('--cut',this.value+'%')">
     </div></div>

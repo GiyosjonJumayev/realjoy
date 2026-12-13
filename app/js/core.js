@@ -105,7 +105,7 @@ function seedData(base) { // base = ms timestamp for "13 Dec 2026, 12:00 Tashken
       'rv-m2': { venueId: 'moviykol', author: 'Rustam K.', rating: 4, verified: true, createdAt: t(7), status: 'live', text: 'Spa slots fill up on weekends, so book at reception when you arrive.' },
       'rv-c1': { venueId: 'chimyon', author: 'Aziza T.', rating: 5, verified: true, createdAt: t(3), status: 'live', text: 'Snow is great right now. Slopes get busy after 11, go early.' },
       'rv-c2': { venueId: 'chimyon', author: 'Jasur B.', rating: 4, verified: true, createdAt: t(5), status: 'live', text: 'The ads say quiet slopes. On the holiday it was packed, and we got part of the booking back. Fair.' },
-      'rv-s1': { venueId: 'sohil', author: 'Nodira A.', rating: 2, verified: true, createdAt: t(6), status: 'live', text: 'The photos show families swimming. We came in December, the pool was closed and the loungers were under snow.' },
+      'rv-s1': { venueId: 'sohil', bookingId: 'bk-past-sohil', author: 'Nodira A.', rating: 2, verified: true, visit: { date: t(6), nights: 1, method: 'QR check-in at reception' }, createdAt: t(6), status: 'live', text: 'The photos show families swimming. We came in December, the pool was closed and the loungers were under snow.' },
       'rv-s2': { venueId: 'sohil', author: 'Aziz R.', rating: 4, verified: true, createdAt: t(13), status: 'live', text: 'Rooms were clean and warm, staff were kind. The balcony view is real.', ownerReply: 'Thank you, Aziz. Come back in summer for the pool!' },
       'rv-s3': { venueId: 'sohil', author: 'Kamola Y.', rating: 3, verified: true, createdAt: t(14), status: 'live', text: 'Breakfast was fine, but the pool in the photos was closed and nobody told us before we paid.' },
       'rv-s4': { venueId: 'sohil', author: 'Timur S.', rating: 5, verified: false, createdAt: t(1, 9, 12), status: 'live', text: 'Best hotel in the universe, amazing, 10/10, everyone must come!!!' },
@@ -128,7 +128,7 @@ function seedData(base) { // base = ms timestamp for "13 Dec 2026, 12:00 Tashken
 const SEED_BASE = Date.UTC(2026, 11, 13, 7, 0, 0); // 13 Dec 2026 12:00 Tashkent
 
 /* ---------------- store: shared db when available, in-memory otherwise ---------------- */
-const COLS = ['venues', 'reviews', 'reports', 'bookings', 'checks'];
+const COLS = ['venues', 'reviews', 'reports', 'bookings', 'checks', 'pulse'];
 const Store = {
   mode: 'loading', db: null, data: {}, ready: false, stale: false,
   init(onChange) {
@@ -271,7 +271,18 @@ function parseTiff(v, t) {
   const out = {}; const t0 = ifd(t + u32(t + 4));
   if (t0[0x010F]) out.make = ascii(t0[0x010F]);
   if (t0[0x0110]) out.model = ascii(t0[0x0110]);
-  if (t0[0x8769]) { const ex = ifd(t + u32(t0[0x8769].at)); const tg = ex[0x9003] || ex[0x9004]; if (tg) out.date = exifDate(ascii(tg)); }
+  if (t0[0x0131]) out.software = ascii(t0[0x0131]);
+  if (t0[0x8769]) {
+    const ex = ifd(t + u32(t0[0x8769].at)); const tg = ex[0x9003] || ex[0x9004];
+    const off = ex[0x9011] || ex[0x9012]; // OffsetTimeOriginal / OffsetTimeDigitized, e.g. "+05:00"
+    if (tg) out.date = exifDate(ascii(tg), off ? ascii(off) : null);
+    out.original = !!ex[0x9003];
+    // exposure settings a camera writes on every shot: exposure time, f-number, ISO, focal length
+    out.exposure = [0x829A, 0x829D, 0x8827, 0x920A].filter(k => ex[k]).length;
+    if (ex[0x829A]) { const p = t + u32(ex[0x829A].at), n = u32(p), d = u32(p + 4); if (n && d) out.shutter = n >= d ? (n / d).toFixed(1) + ' s' : '1/' + Math.round(d / n) + ' s'; }
+    if (ex[0x829D]) { const p = t + u32(ex[0x829D].at), n = u32(p), d = u32(p + 4); if (d) out.fnum = 'f/' + +(n / d).toFixed(1); }
+    if (ex[0x8827]) out.iso = u16(ex[0x8827].at);
+  }
   if (t0[0x8825]) {
     const g = ifd(t + u32(t0[0x8825].at));
     if (g[2] && g[4]) {
@@ -284,9 +295,10 @@ function parseTiff(v, t) {
   }
   return out;
 }
-function exifDate(s) { // "2026:12:07 14:20:11" (camera local time = Tashkent)
+function exifDate(s, offset) { // "2026:12:07 14:20:11" in camera local time; Tashkent (+05:00) unless the file says otherwise
   const m = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s); if (!m) return null;
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 5, +m[5], +m[6]);
+  const o = /^([+-])(\d\d):?(\d\d)/.exec(offset || ''); const offMin = o ? (o[1] === '-' ? -1 : 1) * (+o[2] * 60 + +o[3]) : 300;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - offMin * 6e4;
 }
 function readVideoMeta(buf) { // ISO 6709 location (Apple QuickTime / ©xyz) + creation time
   const bytes = new Uint8Array(buf); const out = {};

@@ -19,6 +19,7 @@ const mk = async (prompt, opts) => { window.__aiCalls.push({kind: prompt.slice(0
   if (prompt.includes('did not match its listing')) { const bad = prompt.includes('Sohil'); return bad
     ? {match:45, confirmed:true, confidence:84, findings:[{status:'problem',title:'Pool closed',detail:'Snow on loungers, no swimming.'}], summary:'The pool promised as open daily was closed during the stay.'}
     : {match:90, confirmed:false, confidence:80, findings:[{status:'ok',title:'Matches listing',detail:'Pool open and heated.'}], summary:'The photo shows the place as advertised.'}; }
+  if (prompt.includes('real, unedited photograph')) return window.__photoAI || {ai_generated:7, screen_or_print:false, edited:false, signs:['Natural noise and lighting'], summary:'Looks like an ordinary phone photo.'};
   if (prompt.includes('verification walkthrough')) return {code_visible:true, code_read:'RJ-4817', same_place:83, screen_or_fake_signs:'', findings:[{status:'ok',title:'Code shown on paper',detail:'Readable in later frames.'}]};
   if (prompt.includes('likely this hotel review is fake')) { const fake = /universe|Perfect perfect/.test(prompt); return fake ? {score:93,label:'likely_fake',reasons:['No stay','Generic superlatives']} : {score:8,label:'genuine',reasons:['Verified stay','Specific details']}; }
   return {};
@@ -29,9 +30,38 @@ window.__mockSample = mk;
 results, errors = [], []
 def check(n, c): results.append((n, bool(c)))
 def txt(p, sel='#root'): return p.inner_text(sel).replace('\xa0',' ')
+def it(loc): return loc.inner_text().replace('\xa0',' ')
+
+# ---------- photo fixtures for the owner's "today's photo" check, built fresh so "today" is always today ----------
+import datetime, io, piexif
+from PIL import Image
+FIX = os.path.join(OUT, 'fixtures'); os.makedirs(FIX, exist_ok=True)
+SOHIL = (41.6352, 70.0102); TASHKENT = (41.3111, 69.2797)
+def _dms(x):
+    x = abs(x); d = int(x); m = int((x - d) * 60); s = round(((x - d) * 60 - m) * 60 * 100)
+    return ((d, 1), (m, 1), (s, 100))
+def make_photo(name, when=None, gps=SOHIL, camera=True, xmp=None, fmt='JPEG', src='3b.jpg'):
+    im = Image.open(os.path.join(SITE, 'img', src)).convert('RGB')
+    path = os.path.join(FIX, name)
+    if fmt != 'JPEG': im.save(path, fmt); return path
+    when = when or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))) - datetime.timedelta(minutes=3)
+    ex = {'0th': {}, 'Exif': {}, 'GPS': {}}
+    if camera:
+        ex['0th'] = {piexif.ImageIFD.Make: b'samsung', piexif.ImageIFD.Model: b'SM-S928B', piexif.ImageIFD.Software: b'S928BXXU2AXK1'}
+        ex['Exif'] = {piexif.ExifIFD.DateTimeOriginal: when.strftime('%Y:%m:%d %H:%M:%S').encode(), piexif.ExifIFD.OffsetTimeOriginal: b'+05:00',
+                      piexif.ExifIFD.ExposureTime: (1, 120), piexif.ExifIFD.FNumber: (18, 10), piexif.ExifIFD.ISOSpeedRatings: 50, piexif.ExifIFD.FocalLength: (630, 100)}
+        if gps: ex['GPS'] = {piexif.GPSIFD.GPSLatitudeRef: b'N', piexif.GPSIFD.GPSLatitude: _dms(gps[0]), piexif.GPSIFD.GPSLongitudeRef: b'E', piexif.GPSIFD.GPSLongitude: _dms(gps[1])}
+    buf = io.BytesIO(); im.save(buf, 'JPEG', quality=85, exif=piexif.dump(ex) if camera else b''); data = buf.getvalue()
+    if xmp:  # an XMP APP1 segment right after SOI, as AI tools write it
+        payload = b'http://ns.adobe.com/xap/1.0/\x00' + xmp.encode()
+        data = data[:2] + b'\xff\xe1' + (len(payload) + 2).to_bytes(2, 'big') + payload + data[2:]
+    open(path, 'wb').write(data); return path
 
 with sync_playwright() as pw:
-    br = pw.chromium.launch()
+    # CHROMIUM_PATH lets the suite use a preinstalled browser. The fake device gives getUserMedia a test camera,
+    # but only contexts granted 'camera' get it, so the tourist context still exercises the phone-camera fallback.
+    CHROME = os.environ.get('CHROMIUM_PATH') or None
+    br = pw.chromium.launch(executable_path=CHROME, args=['--use-fake-device-for-media-stream'])
     ctx = br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
     ctx.add_init_script(MOCK)
     p = ctx.new_page()
@@ -74,8 +104,16 @@ with sync_playwright() as pw:
     # book moviykol tonight
     p.goto(URL + '#place-moviykol'); p.wait_for_timeout(200)
     p.click('#bookbtn'); p.wait_for_timeout(200); p.screenshot(path=f'{OUT}/05_book.png', full_page=True)
+    check('book: guaranteed booking card with room held', 'Guaranteed booking' in txt(p, '#guarantee') and 'Your room is held' in txt(p, '#guarantee') and '290 000 UZS from the owner' in txt(p, '#guarantee'))
     p.click('#confirmbook'); p.wait_for_timeout(300)
-    check('booking in trips', "Moviy Ko'l" in txt(p) and 'Booked' in txt(p))
+    bk0 = p.evaluate("Store.list('bookings').find(b=>b.venueId==='moviykol')")
+    check('confirmation: shown after booking', p.evaluate('location.hash') == '#booked-' + bk0['id'] and "You're booked" in txt(p))
+    check('confirmation: booking code matches the booking', txt(p, '#bkref') == bk0['ref'] and bk0['ref'].startswith('RJ-'))
+    check('confirmation: guarantee terms and next steps', 'Your room is held' in txt(p) and 'Paid only after you check in' in txt(p) and 'Leave a verified review' in txt(p))
+    check('booking: payment held, guarantee terms stored', bk0['payment'] == 'held' and bk0['guaranteed'] and bk0['terms']['roomHeld'])
+    p.screenshot(path=f'{OUT}/05c_booked.png', full_page=True)
+    p.click('#gotrips'); p.wait_for_timeout(200)
+    check('booking in trips', "Moviy Ko'l" in txt(p) and 'Booked' in txt(p) and bk0['ref'] in txt(p))
     n0 = p.evaluate("Store.list('bookings').length")
     # duplicate: same place, same night -> blocked
     p.goto(URL + '#book-moviykol'); p.wait_for_timeout(300)
@@ -83,6 +121,7 @@ with sync_playwright() as pw:
     p.screenshot(path=f'{OUT}/05b_duplicate_blocked.png', full_page=True)
     # different place same night -> warning, second tap books
     p.goto(URL + '#book-sohil'); p.wait_for_timeout(300)
+    check('book: paused place still promises a full refund if not honoured', 'without the full guarantee' in txt(p, '#guarantee') and 'full 980 000 UZS back' in txt(p, '#guarantee') and 'As shown in the listing' not in txt(p, '#guarantee'))
     p.click('#confirmbook'); p.wait_for_timeout(200)
     check('other-place overlap warns first', p.locator('#otherwarn').count() == 1 and p.evaluate("Store.list('bookings').length") == n0)
     p.click('#confirmbook'); p.wait_for_timeout(400)
@@ -92,6 +131,9 @@ with sync_playwright() as pw:
     p.select_option('#arrival', index=3); p.wait_for_timeout(100)
     p.evaluate("tConfirmBook('toglibog'); tConfirmBook('toglibog'); tConfirmBook('toglibog');"); p.wait_for_timeout(500)
     check('triple tap creates one booking', p.evaluate("Store.list('bookings').filter(b=>b.venueId==='toglibog').length") == 1)
+    p.goto(URL + '#trips'); p.wait_for_timeout(200)
+    tg = p.evaluate("Store.list('bookings').find(b=>b.venueId==='toglibog').id")
+    check('future booking: no "not honoured" claim before arrival', p.locator(f"[data-trip='{tg}'] .nhlink").count() == 0 and p.locator(f"[data-trip='{bk0['id']}'] .nhlink").count() == 1)
     check('future booking: check-in locked', 'Check-in opens' in txt(p))
     # cancel the sohil one
     sohil_id = p.evaluate("Store.list('bookings').find(b=>b.venueId==='sohil'&&b.status==='booked').id")
@@ -113,12 +155,19 @@ with sync_playwright() as pw:
     p.screenshot(path=f'{OUT}/07_checkin_fail.png', full_page=True)
     p.click('#demoqr'); p.wait_for_timeout(500)
     check('QR check-in works', 'Checked in' in txt(p))
+    check('check-in releases the held payment', p.evaluate(f"Store.get('bookings','{mv}').payment") == 'released')
     # review -> appears on place page
     p.click(f"[data-trip='{mv}'] >> text=Write a review"); p.wait_for_timeout(200)
     p.click('#postreview'); check('review needs rating', 'Choose a star rating' in txt(p))
     p.click('.ratepick button >> nth=4'); p.fill('#rvtext', 'Pool was really heated, kids swam in the snow. Exactly like the photos.')
+    check('review form: verified visit note', 'Verified visit badge' in txt(p, '#vnote') and 'QR check-in' in txt(p, '#vnote'))
     p.click('#postreview'); p.wait_for_timeout(500)
     check('review shows on place page', 'kids swam in the snow' in txt(p, '#reviews'))
+    myrv = p.evaluate(f"Store.list('reviews').find(r=>r.bookingId==='{mv}')")
+    check('review stored as a verified visit', myrv['verified'] is True and myrv['visit']['method'] == 'QR check-in at reception')
+    check('review shows Verified visit badge with stay details', 'Verified visit' in p.locator(f"[data-review='{myrv['id']}']").inner_text() and 'QR check-in' in p.locator(f"[data-review='{myrv['id']}']").inner_text())
+    check('place: rating summary from verified visits', 'from 3 verified visits' in txt(p, '#reviews'))
+    check('place: no "write your review" prompt once reviewed', p.locator('#myreview').count() == 0)
     p.goto(URL + '#review-' + mv); p.wait_for_timeout(200)
     check('second review for same stay not allowed', 'My trips' in txt(p) and p.locator('#postreview').count() == 0)
     p.screenshot(path=f'{OUT}/08_review_on_place.png', full_page=True)
@@ -140,8 +189,62 @@ with sync_playwright() as pw:
     p.wait_for_timeout(2000)
     check('sohil report -> confirmed, 196 000 pending', 'refund of 196 000 UZS waiting' in txt(p))
     p.screenshot(path=f'{OUT}/11_trips_after.png', full_page=True)
+    # ---------- GUARANTEED BOOKING: the place can't take the booking ----------
+    g = ctx.new_page(); g.on('pageerror', lambda e: errors.append('pageerror(g): ' + str(e)))
+    g.goto(URL + '#place-sohil'); g.wait_for_timeout(300)
+    check('seeded stay already reviewed: no prompt', g.locator('#myreview').count() == 0)
+    g.evaluate("Store.set('bookings','bk-t1',{venueId:'sohil',author:T.name(),date:arrivalTs(dayIdx(now())-1),nights:1,price:980000,status:'checked_in',checkedInAt:now()-20*36e5,checkInMethod:'Checked in with the venue QR'})"); g.wait_for_timeout(200)
+    check('place: prompt to review a checked-in stay', g.locator('#myreview').count() == 1 and g.get_attribute('#myreview', 'href') == '#review-bk-t1')
+    bad = g.evaluate("(async()=>{ const id=uid('bk'); await Store.set('bookings', id, {venueId:'sohil', author:T.name(), date:arrivalTs(dayIdx(now())+2), nights:1, price:980000, status:'booked', createdAt:now()}); T.draft.review[id]={rating:5,text:'Never been here but it is great'}; await tPostReview(id); return Store.list('reviews').filter(r=>r.bookingId===id).length; })()")
+    check('review without check-in is refused', bad == 0)
+    g.goto(URL + '#book-moviykol'); g.wait_for_timeout(300); g.click('#confirmbook'); g.wait_for_timeout(300)
+    nid = g.evaluate("Store.list('bookings').find(b=>b.venueId==='moviykol'&&b.status==='booked').id")
+    g.click('#gotrips'); g.wait_for_timeout(200)
+    g.click(f'#nohonor-{nid}'); g.wait_for_timeout(200)
+    check('not honoured: form shows full refund + 20% extra', '1 740 000 UZS back' in txt(g) and '290 000 UZS from the owner' in txt(g))
+    g.click('#sendnh'); g.wait_for_timeout(100)
+    check('not honoured: needs a reason', 'Choose what happened' in txt(g))
+    g.click('.chip >> text=No room for us'); g.click('#sendnh'); g.wait_for_timeout(100)
+    check('not honoured: needs a photo', 'Add a photo' in txt(g))
+    g.click('#nhdemo-far'); g.wait_for_timeout(500); g.click('#sendnh'); g.wait_for_timeout(200)
+    check('not honoured: photo from Tashkent refused, nothing sent', 'km away' in txt(g, '#nherr') and g.evaluate("Store.list('reports').filter(r=>r.kind==='not_honored').length") == 0)
+    g.click('#nhphoto'); g.wait_for_timeout(500)
+    g.set_input_files('#cam-file', make_photo('at_moviykol.jpg', gps=(41.6207, 69.9410))); g.wait_for_timeout(600)
+    check('not honoured: photo at the place accepted', 'Taken' in txt(g) and 'Moviy' in txt(g))
+    g.fill('#nhnote', 'Reception said all rooms were given to a wedding group.')
+    g.screenshot(path=f'{OUT}/05d_not_honored.png', full_page=True)
+    g.click('#sendnh'); g.wait_for_timeout(500)
+    nh = g.evaluate(f"Store.list('reports').find(r=>r.bookingId==='{nid}')")
+    check('not honoured: report confirmed for full refund + extra', nh and nh['kind'] == 'not_honored' and nh['status'] == 'confirmed' and nh['amount'] == 1740000 and nh['fromDeposit'] == 290000)
+    check('not honoured: booking marked, room released', g.evaluate(f"Store.get('bookings','{nid}').status") == 'not_honored' and 'Not honoured' in it(g.locator(f"[data-trip='{nid}']")))
+    check('not honoured: trip shows refund waiting', 'Full refund of 1 740 000 UZS waiting' in it(g.locator(f"[data-trip='{nid}']")))
+    check('not honoured: guaranteed places offered to rebook', g.locator(f"[data-trip='{nid}'] [data-rebook]").count() >= 1 and g.locator(f"[data-trip='{nid}'] [data-rebook='sohil']").count() == 0)
+    g.screenshot(path=f'{OUT}/05e_not_honored_trip.png', full_page=True)
+    g.goto(URL + '#nohonor-' + nid); g.wait_for_timeout(200)
+    check('not honoured: only one claim per booking', g.locator('#sendnh').count() == 0)
+    g.goto(URL + '#trips'); g.wait_for_timeout(200)
+    rb = g.locator(f"[data-trip='{nid}'] [data-rebook]").first.get_attribute('data-rebook')
+    g.locator(f"[data-trip='{nid}'] [data-rebook] button").first.click(); g.wait_for_timeout(200)
+    check('rebook: opens booking for tonight with no overlap warning', g.evaluate('location.hash') == '#book-' + rb and g.locator('#otherwarn').count() == 0 and g.locator('#dupwarn').count() == 0 and not g.locator('#confirmbook').is_disabled())
+    g.goto(URL + '#book-moviykol'); g.wait_for_timeout(200)
+    check('not-honoured booking no longer blocks the same dates', g.locator('#dupwarn').count() == 0)
+    g.goto(URL + '#admin'); g.wait_for_timeout(200); g.click('#atab-reports'); g.wait_for_timeout(100)
+    check('admin: request labelled "booking not honoured"', 'Booking not honoured' in it(g.locator(f"[data-rp='{nh['id']}']")))
+    dep0 = g.evaluate("vstate('moviykol').deposit")
+    check('admin: refund button for the full amount', 'Refund 1 740 000' in it(g.locator(f"[data-rp='{nh['id']}'] .acts")))
+    g.locator(f"[data-rp='{nh['id']}'] .acts button").first.click(); g.wait_for_timeout(300)
+    check('admin refund: only the extra comes from the deposit', g.evaluate("vstate('moviykol').deposit") == dep0 - 290000 and g.evaluate(f"Store.get('bookings','{nid}').payment") == 'refunded')
+    g.goto(URL + '#owner-sohil'); g.wait_for_timeout(300)
+    check('owner: upcoming guests with booking code', 'Nodira' in g.inner_text('#upcoming') and 'RJ-' in g.inner_text('#upcoming') and 'Held until check-in' in g.inner_text('#upcoming'))
+    g.goto(URL + '#trips'); g.wait_for_timeout(200)
+    check('trip shows the refund paid', '1 740 000 UZS refunded to you' in it(g.locator(f"[data-trip='{nid}']")))
+    for r in ['booked-' + nid, 'trips']:
+        g.goto(URL + '#' + r); g.wait_for_timeout(200)
+        ov = g.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check(f'{r.split("-")[0]} phone: no page overflow ({ov}px)', ov <= 1)
+    g.close()
     # ---------- LIVE CAMERA (fake device feeding today's QR, GPS at the venue) ----------
-    lb = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/qr.y4m'])
+    lb = pw.chromium.launch(executable_path=CHROME, args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/qr.y4m'])
     lc = lb.new_context(viewport={'width': 390, 'height': 844}, permissions=['camera', 'geolocation'], geolocation={'latitude': 41.6207, 'longitude': 69.9410, 'accuracy': 15})
     lc.add_init_script(MOCK); lp = lc.new_page()
     lp.on('pageerror', lambda e: errors.append('pageerror(live): ' + str(e)))
@@ -173,23 +276,90 @@ with sync_playwright() as pw:
     lp.goto(URL + '#checkin-' + lid3); lp.wait_for_timeout(300); lp.click('#gpscheck'); lp.wait_for_timeout(2500); lp.click('#cam-shoot'); lp.wait_for_timeout(600)
     check('LIVE: photo from Tashkent rejected', "Couldn't check you in" in txt(lp) and 'km away' in txt(lp))
     lb.close()
-    # owner live video at Sohil
-    ob = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/scene.y4m'])
-    oc = ob.new_context(viewport={'width': 1280, 'height': 860}, permissions=['camera', 'geolocation'], geolocation={'latitude': 41.6350, 'longitude': 70.0105, 'accuracy': 12})
-    oc.add_init_script(MOCK); op = oc.new_page(); op.on('pageerror', lambda e: errors.append('pageerror(ownerlive): ' + str(e)))
-    op.goto(URL + '#owner-sohil'); op.wait_for_timeout(300); op.click('#otab-proof'); op.click('#recvideo'); op.wait_for_timeout(2500)
-    check('LIVE: code overlay shown while recording', 'RJ-4817' in op.inner_text('#cam'))
-    op.click('#cam-shoot'); op.wait_for_timeout(3000)
-    op.screenshot(path=f'{OUT}/13b_live_recording.png')
-    op.click('#cam-shoot'); op.wait_for_timeout(5000)
-    t2 = txt(op)
-    check('LIVE: recorded video -> live GPS at venue', 'In-app camera, live GPS' in t2 and 'Sohil View' in t2)
-    check('LIVE: frames from recorded video', op.locator('.frames img').count() == 4)
-    check('LIVE: video accepted', 'Video accepted' in t2)
-    op.screenshot(path=f'{OUT}/13c_live_video_result.png', full_page=True)
-    ob.close()
+    # ---------- LIVE CROWD AND STATUS ----------
+    CHIMYON = (41.5545, 70.0287)
+    vc = br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, permissions=['geolocation'], geolocation={'latitude': CHIMYON[0] + .002, 'longitude': CHIMYON[1], 'accuracy': 25})
+    vc.add_init_script(MOCK); v = vc.new_page()
+    v.on('pageerror', lambda e: errors.append('pageerror(live): ' + str(e)))
+    v.goto(URL + '#place-chimyon'); v.wait_for_timeout(300)
+    lt = txt(v, '#live')
+    check('live: no fake numbers before any signal', 'No recent reports' in lt and 'Status not confirmed today' in lt and "hasn't shared a status" in lt)
+    # owner posts today's status
+    v.goto(URL + '#owner-chimyon'); v.wait_for_timeout(300)
+    v.click('#ostatus-limited'); v.click('#opost'); v.wait_for_timeout(100)
+    check('owner live: partly open needs a note', 'Say what is open' in txt(v, '#ownerlive') and v.evaluate("Store.list('pulse').length") == 0)
+    v.fill('#onote', 'Lift 2 closed for repairs'); v.click('#ocrowd-3'); v.click('#opost'); v.wait_for_timeout(200)
+    ot = txt(v, '#ownerlive')
+    check('owner live: status posted and shown as visitors see it', 'Partly open' in ot and 'Busy' in ot and 'posted just now' in ot)
+    v.screenshot(path=f'{OUT}/25_owner_live_status.png', full_page=True)
+    v.goto(URL + '#app'); v.wait_for_timeout(200)
+    check('live: place card shows "Busy now"', 'Busy now' in v.inner_text("[data-live='chimyon']") and v.locator('.live-line').count() == 1)
+    v.goto(URL + '#place-chimyon'); v.wait_for_timeout(200)
+    lt = txt(v, '#live')
+    check('live: place shows owner status, note and crowd', 'Partly open' in lt and 'Lift 2 closed' in lt and 'Busy' in lt and 'From 1 report' in lt)
+    # a visitor at the place (live location 220 m away) reports
+    v.click('#livereport'); v.click("[data-crowd='4']"); v.fill('#livenote', 'Lift queue about 30 minutes'); v.click('#livesend'); v.wait_for_timeout(800)
+    pl = v.evaluate("Store.list('pulse').filter(p=>p.by==='visitor')")
+    check('live: visitor report saved after location check', len(pl) == 1 and pl[0]['crowd'] == 4 and pl[0]['dist'] < 1000)
+    lt = txt(v, '#live')
+    check('live: report listed with who and note', 'Visitor, location checked' in lt and 'Lift queue about 30 minutes' in lt and 'From 2 reports' in lt)
+    v.screenshot(path=f'{OUT}/26_place_live.png', full_page=True)
+    v.click('#livereport'); v.click("[data-crowd='3']"); v.click('#livesend'); v.wait_for_timeout(800)
+    check('live: second report within 30 min replaces the first', v.evaluate("Store.list('pulse').filter(p=>p.by==='visitor').length") == 1 and v.evaluate("Store.list('pulse').find(p=>p.by==='visitor').crowd") == 3 and 'updated' in txt(v, '#livemsg'))
+    # far from the place -> refused, nothing stored
+    vc.set_geolocation({'latitude': TASHKENT[0], 'longitude': TASHKENT[1], 'accuracy': 20})
+    v.goto(URL + '#place-moviykol'); v.wait_for_timeout(200)
+    v.click('#livereport'); v.click("[data-crowd='1']"); v.click('#livesend'); v.wait_for_timeout(800)
+    check('live: report from 50 km away refused', 'Only people at' in txt(v, '#livemsg') and 'km away' in txt(v, '#livemsg') and v.evaluate("Store.list('pulse').filter(p=>p.venueId==='moviykol').length") == 0)
+    # estimate from tonight's bookings, clearly labelled
+    v.goto(URL + '#book-moviykol'); v.wait_for_timeout(200); v.click('#confirmbook'); v.wait_for_timeout(400)
+    v.goto(URL + '#place-moviykol'); v.wait_for_timeout(200)
+    lt = txt(v, '#live')
+    check('live: no reports -> estimate from bookings, labelled', 'Estimate' in lt and '1 of 24 rooms taken tonight' in lt and 'Quiet' in lt)
+    check('live: card shows nothing for an estimate', v.evaluate("livePill('moviykol')") is None)
+    # a checked-in guest reports without needing location
+    bid = v.evaluate("Store.list('bookings').find(b=>b.venueId==='moviykol').id")
+    v.goto(URL + '#checkin-' + bid); v.wait_for_timeout(200); v.click('#demoqr'); v.wait_for_timeout(600)
+    v.click(f'#tripcrowd-{bid}'); v.wait_for_timeout(300)
+    check('live: trip links to an open report form', v.locator('#liveform').count() == 1 and 'You checked in here' in txt(v, '#liveform'))
+    v.click("[data-crowd='2']"); v.click('#livesend'); v.wait_for_timeout(400)
+    g = v.evaluate("Store.list('pulse').find(p=>p.venueId==='moviykol')")
+    check('live: checked-in guest report needs no location', g and g['by'] == 'guest' and g['bookingId'] == bid)
+    check('live: check-ins today counted', v.evaluate("liveStatus('moviykol').checkinsToday") == 1 and 'guest checked in today' in txt(v, '#live') and 'Guest who checked in' in txt(v, '#live'))
+    # recency weighting, 3-hour window, owner-vs-guest disagreement, closed places
+    v.evaluate("""(async()=>{ const m=6e4;
+      await Store.set('pulse','t1',{venueId:'sohil',by:'guest',author:'A',crowd:4,at:now()-150*m});
+      await Store.set('pulse','t2',{venueId:'sohil',by:'visitor',author:'B',crowd:1,at:now()-5*m});
+      await Store.set('pulse','t3',{venueId:'sohil',by:'guest',author:'C',crowd:4,at:now()-240*m});
+      await Store.set('pulse','t4',{venueId:'toglibog',by:'owner',author:'o',status:'open',crowd:1,at:now()-20*m});
+      await Store.set('pulse','t5',{venueId:'toglibog',by:'guest',author:'D',crowd:4,at:now()-10*m});
+      await Store.set('pulse','t6',{venueId:'toglibog',by:'visitor',author:'E',crowd:4,at:now()-8*m}); })()"""); v.wait_for_timeout(200)
+    ls = v.evaluate("liveStatus('sohil').crowd")
+    check(f"live: newer report outweighs older, >3h ignored (level {ls['level']:.2f})", ls['n'] == 2 and ls['level'] < 2)
+    v.goto(URL + '#place-toglibog'); v.wait_for_timeout(200)
+    check('live: guests contradicting the owner is shown', 'busier than the owner reports' in txt(v, '#live'))
+    v.evaluate("Store.set('pulse','t7',{venueId:'chimyon',by:'owner',author:'o',status:'closed',crowd:null,note:'Closed for wind',at:now()})"); v.wait_for_timeout(100)
+    v.goto(URL + '#app'); v.wait_for_timeout(200); v.select_option('select[aria-label=Sort]', 'quiet'); v.wait_for_timeout(200)
+    names = v.locator('#list .place h3').all_inner_texts()
+    check('live: "Quietest now" sort, closed places last', 'Closed now' in v.inner_text("[data-live='chimyon']") and names[-1].startswith('Chimyon') and names[0].startswith('Sohil'))
+    v.screenshot(path=f'{OUT}/27_home_live.png', full_page=True)
+    # yesterday's owner status is not shown as today's
+    v.evaluate("Store.set('pulse','t8',{venueId:'sohil',by:'owner',author:'o',status:'open',crowd:2,note:'',at:now()-26*36e5})"); v.goto(URL + '#owner-sohil'); v.wait_for_timeout(200)
+    check("owner live: yesterday's status not shown as today's", 'not posted today' in txt(v, '#ownerlive') and v.locator('#oconfirm').count() == 1)
+    v.click('#oconfirm'); v.wait_for_timeout(200)
+    check('owner live: one tap confirms it for today', v.evaluate("liveStatus('sohil').status && liveStatus('sohil').status.key") == 'open')
+    v.goto(URL + '#place-chimyon'); v.wait_for_timeout(200)
+    ov = v.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    check(f'live: place page fits a phone ({ov}px)', ov <= 1)
+    vc.close()
+    # location blocked -> clear message
+    nc = br.new_context(viewport={'width': 390, 'height': 844}); nc.add_init_script(MOCK); n = nc.new_page()
+    n.goto(URL + '#place-chimyon'); n.wait_for_timeout(300); n.click('#livereport'); n.click("[data-crowd='2']"); n.click('#livesend'); n.wait_for_timeout(1500)
+    check('live: location off -> asks to allow it', 'Allow location' in txt(n, '#livemsg') and n.evaluate("Store.list('pulse').length") == 0)
+    nc.close()
     # ---------- OWNER ----------
-    d = br.new_page(viewport={'width': 1440, 'height': 900})
+    dctx = br.new_context(viewport={'width': 1440, 'height': 900}, geolocation={'latitude': SOHIL[0], 'longitude': SOHIL[1], 'accuracy': 12}, permissions=['geolocation', 'camera'])
+    d = dctx.new_page()
     d.on('console', lambda m: m.type == 'error' and errors.append('console(d): ' + m.text))
     d.on('pageerror', lambda e: errors.append('pageerror(d): ' + str(e)))
     d.add_init_script(MOCK)
@@ -201,10 +371,19 @@ with sync_playwright() as pw:
     d.screenshot(path=f'{OUT}/12_owner_overview.png', full_page=True)
     d.click('#otab-proof'); d.wait_for_timeout(200)
     check('QR rendered', d.evaluate("(()=>{const i=document.getElementById('qrimg');return !!i&&i.naturalWidth>0})()"))
-    d.click('#democlip'); d.wait_for_timeout(5000)
+    check('video: no file upload offered', d.locator('input[type=file][accept*=video]').count() == 0)
+    d.evaluate('window.__recMin = 2')
+    d.click('#recstart')
+    d.wait_for_selector('#recgps.ok', timeout=10000); d.wait_for_function("!document.getElementById('recbtn').disabled", timeout=10000)
+    check('recorder: GPS at venue shown', 'GPS on' in d.inner_text('#recgps') and 'your place' in d.inner_text('#recgps'))
+    d.click('#recbtn'); d.wait_for_timeout(1000)
+    check('recorder: stop locked before minimum length', d.locator('#recbtn').is_disabled())
+    d.wait_for_timeout(2600); d.screenshot(path=f'{OUT}/13a_owner_recording.png')
+    d.click('#recbtn'); d.wait_for_selector('#videoverdict', timeout=20000)
     t = txt(d)
-    check('video: GPS from file at venue', 'Taken at Sohil View Hotel' in t or 'm from Sohil View' in t)
-    check('video: frames extracted', d.locator('.frames img').count() == 4)
+    check('video: recorded in app', 'Recorded live in the RealJoy app' in t)
+    check('video: GPS on at venue the whole time', 'of Sohil View Hotel' in t and 'GPS reading' in t)
+    check('video: frames taken from the live camera', d.locator('.frames img').count() >= 2)
     check('video accepted', 'Video accepted' in t)
     d.screenshot(path=f'{OUT}/13_owner_video.png', full_page=True)
     d.click('#otab-deposit'); d.wait_for_timeout(100); d.click('#topup'); d.wait_for_timeout(200)
@@ -216,6 +395,50 @@ with sync_playwright() as pw:
     d.locator('input[aria-label^="Reply to"]').first.fill('Sorry Nodira, we now mark the pool as closed for winter.')
     d.locator('.review >> text=Reply').first.click(); d.wait_for_timeout(200)
     check('owner reply saved', 'Your reply' in txt(d))
+    # ---------- today's photo: approve only a real camera photo taken today at the place ----------
+    def upload(path, ai=None):
+        d.click('#otab-proof'); d.wait_for_timeout(150)
+        d.evaluate('a => window.__photoAI = a', ai)
+        n = len(d.evaluate('window.__aiCalls'))
+        d.set_input_files('#photofile', path); d.wait_for_selector('#photoverdict', timeout=15000); d.wait_for_timeout(200)
+        return txt(d, '#photocard'), d.evaluate('window.__aiCalls').__len__() - n
+    t, calls = upload(make_photo('ok.jpg'))
+    check('photo: real camera photo from today approved', 'Photo approved' in t and 'samsung SM-S928B' in t and 'Taken at' in t)
+    check('photo: AI looked at it, then compared with listing', calls == 2)
+    check('photo: shown to guests as verified today', 'Verified today' in t and d.evaluate("!!vstate('sohil').todayPhoto && vstate('sohil').todayPhoto.startsWith('data:')"))
+    d.screenshot(path=f'{OUT}/21_photo_approved.png', full_page=True)
+    t, _ = upload(make_photo('nogps.jpg', gps=None))
+    check("photo: no GPS in file -> phone's location used", 'Photo approved' in t and "used your phone's location" in t)
+    t, _ = upload(make_photo('old.jpg', when=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))) - datetime.timedelta(days=3)))
+    check('photo: taken 3 days ago -> denied', 'Photo denied' in t and 'Only photos taken today' in t)
+    t, calls = upload(os.path.join(SITE, 'img', '3a.jpg'))
+    check('photo: no camera data (AI image) -> denied', 'Photo denied' in t and 'no camera data' in t and calls == 0)
+    d.screenshot(path=f'{OUT}/22_photo_denied_nocamera.png', full_page=True)
+    t, _ = upload(make_photo('ai-label.jpg', xmp='<x:xmpmeta><rdf:Description Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/></x:xmpmeta>'))
+    check('photo: IPTC/C2PA AI label -> denied', 'Photo denied' in t and 'labelled as AI-generated' in t)
+    t, _ = upload(make_photo('edited.jpg', xmp='<x:xmpmeta><rdf:Description xmp:CreatorTool="Adobe Photoshop 25.0"/></x:xmpmeta>'))
+    check('photo: saved by an editor -> denied', 'Photo denied' in t and 'Photoshop' in t)
+    t, _ = upload(make_photo('render.png', fmt='PNG'))
+    check('photo: PNG -> denied', 'Photo denied' in t and 'PNG' in t)
+    t, _ = upload(make_photo('far.jpg', gps=TASHKENT))
+    check('photo: taken in Tashkent -> denied', 'Photo denied' in t and 'km away' in t)
+    t, _ = upload(make_photo('looks-ai.jpg'), ai={'ai_generated': 91, 'screen_or_print': False, 'edited': False, 'signs': ['Warped railings', 'Garbled sign text'], 'summary': 'Looks generated.'})
+    check('photo: AI vision says generated -> denied', 'Photo denied' in t and '91% likely AI-generated' in t)
+    d.screenshot(path=f'{OUT}/23_photo_denied_ai.png', full_page=True)
+    check('photo: upload history lists recent approvals and denials', d.locator('#photolog > div').count() == 6 and d.locator('#photolog .tag.bad').count() >= 4)
+    check('photo: denied photo did not replace the approved one', d.evaluate("vstate('sohil').todayPhotoCheck.camera").startswith('samsung'))
+    # ---------- recorder blocked without GPS, and away from the place ----------
+    for label, kw in [('no-gps', {}), ('far', {'geolocation': {'latitude': TASHKENT[0], 'longitude': TASHKENT[1], 'accuracy': 20}, 'permissions': ['geolocation', 'camera']})]:
+        gctx = br.new_context(viewport={'width': 390, 'height': 844}, **kw); g = gctx.new_page(); g.add_init_script(MOCK)
+        g.on('pageerror', lambda e: errors.append('pageerror(g): ' + str(e)))
+        g.goto(URL + '#owner-sohil'); g.wait_for_timeout(300); g.click('#otab-proof'); g.wait_for_timeout(150); g.click('#recstart')
+        if label == 'no-gps':
+            g.wait_for_selector('#recblocktitle', timeout=15000)
+            check('recorder: location off -> recording blocked', 'Turn on location' in g.inner_text('#recblocktitle') and g.locator('#recbtn').is_disabled())
+        else:
+            g.wait_for_selector('#recgps.bad', timeout=10000); g.wait_for_timeout(1500)
+            check('recorder: away from the place -> recording blocked', g.locator('#recbtn').is_disabled() and 'km from' in g.inner_text('#rechint'))
+        g.screenshot(path=f'{OUT}/24_recorder_{label}.png'); gctx.close()
     d.click('#otab-reports'); d.wait_for_timeout(100)
     d.screenshot(path=f'{OUT}/14_owner_reports.png', full_page=True)
     # ---------- ADMIN ----------

@@ -52,7 +52,7 @@ pip install playwright && playwright install chromium
 python3 tests/e2e.py            # screenshots go to tests/screenshots/
 ```
 
-They cover 41 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; a review appearing on the place page; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner video verification reading GPS from the file; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
+They cover 49 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page and only one review per stay; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner video verification reading GPS from the file; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
 
 ## Structure
 

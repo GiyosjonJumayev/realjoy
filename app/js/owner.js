@@ -38,7 +38,14 @@ function oOverview(v) {
       <div class="card"><h3>How your score is worked out</h3>${tr.parts.map(p => `<div class="factor"><span>${esc(p.label)} <span class="faint tiny">${p.w}%</span></span><b>${p.v ?? '–'}</b><div class="bar"><i style="width:${p.v ?? 0}%;background:var(--${tone(p.v) === 'good' ? 'pine' : tone(p.v) === 'warn' ? 'apricot' : 'cherry'})"></i></div><div class="why">${esc(p.why)}</div></div>`).join('')}</div>
       <div class="card"><h3>What would raise it most</h3>${weak.map(p => `<div class="finding"><span class="dot ${tone(p.v) === 'good' ? 'good' : tone(p.v) === 'warn' ? 'warn' : 'bad'}"></span><div><b>${esc(p.label)}: ${p.v}</b><span>${esc(tips[p.key])}</span></div></div>`).join('')}
         <button class="btn mt12" onclick="O.tab='proof';App.render()">${icon('video')}Go to proof and check-in</button></div>
-    </div>`;
+    </div>
+    ${oUpcoming(v, books)}`;
+}
+function oUpcoming(v, books) {
+  const next = books.filter(b => b.status === 'booked').sort((a, b) => a.date - b.date).slice(0, 6);
+  return `<div class="card mt16" id="upcoming"><h3>Upcoming guests <small>rooms you've promised</small></h3>
+    <p class="small muted">Every booking holds a room. If you can't take a guest, they get their full payment back, plus 20% from your deposit when the booking was guaranteed. Their payment reaches you when they check in.</p>
+    ${next.length ? `<table class="t mt8"><thead><tr><th>Guest</th><th>Arrival</th><th>Booking</th><th>Payment</th></tr></thead><tbody>${next.map(b => `<tr data-ob="${esc(b.id)}"><td><b>${esc(b.author)}</b><div class="faint tiny">${esc(guestsText(b))}</div></td><td>${esc(dateStr(b.date))}<div class="faint tiny">${b.nights} night${b.nights > 1 ? 's' : ''}</div></td><td><span class="tiny">${esc(b.ref || bookingRef(b.id))}</span>${b.guaranteed ? `<div><span class="tag good mt4">${icon('shield')}Guaranteed</span></div>` : ''}</td><td>${uzs(b.price)}<div class="faint tiny">Held until check-in</div></td></tr>`).join('')}</tbody></table>` : '<p class="muted mt8">No upcoming bookings.</p>'}</div>`;
 }
 function oProof(v) {
   const s = vstate(v.id), ch = s.challenge || {}, V = O.video;
@@ -104,7 +111,7 @@ async function oFinishVideo(id, passed, summary, extra = {}) {
 function oReviews(v) {
   const revs = reviewsFor(v.id, { all: true });
   return `<h1>Reviews</h1><p class="sub">Only reviews from guests who checked in count toward your score. Replies show under the review.</p>
-    <div class="card mt16">${revs.map(r => { const f = fakeOf(r); return `<div class="review"><div class="row between"><span class="who">${esc(r.author)}</span><span class="row">${stars(r.rating)}${r.verified ? `<span class="tag good">${icon('check')}Stayed here</span>` : `<span class="tag bad">No verified stay</span>`}${r.status === 'hidden' ? '<span class="tag">Hidden by admin</span>' : ''}</span></div>
+    <div class="card mt16">${revs.map(r => { const f = fakeOf(r); return `<div class="review"><div class="row between"><span class="who">${esc(r.author)}</span><span class="row">${stars(r.rating)}${r.verified ? `<span class="tag good">${icon('shield')}Verified visit</span>` : `<span class="tag bad">No verified stay</span>`}${r.status === 'hidden' ? '<span class="tag">Hidden by admin</span>' : ''}</span></div>
       <div class="faint tiny">${esc(ago(r.createdAt))}${!r.verified ? `, not counted. Fake-review check: ${f.score}% likely fake` : ''}</div><p>${esc(r.text)}</p>
       ${r.ownerReply ? `<div class="reply"><b>Your reply:</b> ${esc(r.ownerReply)}</div>` : r.verified ? `<div class="row mt8"><input class="input" style="flex:1;padding:8px 10px" placeholder="Reply as the owner" value="${esc(O.reply[r.id] || '')}" oninput="O.reply['${r.id}']=this.value" aria-label="Reply to ${esc(r.author)}"><button class="btn small" onclick="oReply('${r.id}')">Reply</button></div>` : ''}</div>`; }).join('') || '<p class="muted">No reviews yet.</p>'}</div>`;
 }
@@ -112,9 +119,9 @@ async function oReply(rid) { const t = (O.reply[rid] || '').trim(); if (!t) retu
 function oReports(v) {
   const reps = reportsFor(v.id);
   const label = { paid: ['good', 'Refund paid'], confirmed: ['bad', 'Confirmed, refund pending'], needs_review: ['info', 'Waiting for admin'], rejected: ['', 'Not confirmed'], disputed: ['warn', 'You disputed'] };
-  return `<h1>Guest reports</h1><p class="sub">When a guest's photo shows your place didn't match the listing, part of their booking is refunded from your deposit. You can dispute a report and an admin decides.</p>
+  return `<h1>Guest reports</h1><p class="sub">When a guest's photo shows your place didn't match the listing, part of their booking is refunded from your deposit. If you couldn't take a booked guest, they get their payment back, and 20% more from your deposit on a guaranteed booking. You can dispute a report and an admin decides.</p>
     <div class="card mt16"><table class="t"><thead><tr><th>Guest</th><th>Problem</th><th>Evidence</th><th>Result</th><th></th></tr></thead><tbody>
-    ${reps.map(r => { const [t, l] = label[r.status] || ['', r.status]; return `<tr><td><b>${esc(r.author)}</b><div class="faint tiny">${esc(ago(r.createdAt))}</div></td><td>${esc((r.claim || []).join(', '))}<div class="small muted">${esc(r.note || '')}</div></td>
+    ${reps.map(r => { const [t, l] = label[r.status] || ['', r.status]; return `<tr><td><b>${esc(r.author)}</b><div class="faint tiny">${esc(ago(r.createdAt))}</div></td><td>${r.kind === 'not_honored' ? '<span class="tag bad">Booking not honoured</span> ' : ''}${esc((r.kind === 'not_honored' ? (r.claim || []).slice(1) : (r.claim || [])).join(', '))}<div class="small muted">${esc(r.note || '')}</div></td>
       <td>${r.photo ? `<img src="${r.photo}" alt="Guest photo" style="width:90px;border-radius:6px">` : ''}<div class="small muted">${esc(r.decision ? r.decision.summary : '')}</div></td>
       <td><span class="tag ${t}">${l}</span>${r.amount ? `<div class="small mt4">${uzs(r.amount)}</div>` : ''}</td>
       <td class="acts">${['confirmed', 'needs_review'].includes(r.status) ? (O.dispute[r.id] != null ? `<input class="input" style="width:180px;padding:7px" placeholder="Why it's wrong" value="${esc(O.dispute[r.id])}" oninput="O.dispute['${r.id}']=this.value"> <button class="btn small" onclick="oDispute('${r.id}')">Send</button>` : `<button class="btn quiet small" onclick="O.dispute['${r.id}']='';App.render()">Dispute</button>`) : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">No reports. Keep it that way by promising only what guests will find.</td></tr>'}

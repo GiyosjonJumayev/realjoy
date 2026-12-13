@@ -60,13 +60,19 @@ function aReports() {
     <div class="card mt16" style="overflow-x:auto"><table class="t"><thead><tr><th>Guest and place</th><th>Problem</th><th>Evidence</th><th>Decision</th><th></th></tr></thead><tbody>
     ${reps.map(r => { const b = r.bookingId ? Store.get('bookings', r.bookingId) : null; const amt = r.amount || (b && b.guaranteed ? Math.round(b.price * .2) : 0); const [t, l] = label[r.status] || ['', r.status];
       return `<tr data-rp="${esc(r.id)}"><td><b>${esc(r.author)}</b><div class="small">${esc(venue(r.venueId).name)}</div><div class="faint tiny">${esc(ago(r.createdAt))}</div></td>
-      <td>${esc((r.claim || []).join(', '))}<div class="small muted">${esc(r.note || '')}</div>${r.ownerNote ? `<div class="small mt4"><b>Owner:</b> ${esc(r.ownerNote)}</div>` : ''}</td>
+      <td>${r.kind === 'not_honored' ? '<span class="tag bad">Booking not honoured</span>' : ''}${esc((r.kind === 'not_honored' ? (r.claim || []).slice(1) : (r.claim || [])).join(', '))}<div class="small muted">${esc(r.note || '')}</div>${r.fromDeposit ? `<div class="tiny muted mt4">Full payment back, ${uzs(r.fromDeposit)} of it from the deposit</div>` : ''}${r.ownerNote ? `<div class="small mt4"><b>Owner:</b> ${esc(r.ownerNote)}</div>` : ''}</td>
       <td>${r.photo ? `<img src="${r.photo}" alt="Guest photo" style="width:96px;border-radius:6px">` : ''}<div class="tiny muted mt4">${esc(r.photoCheck || '')}</div>${(r.photoFlags || []).map(f => `<div class="tag warn mt4" style="white-space:normal">${esc(f)}</div>`).join('')}</td>
       <td><span class="tag ${t}">${l}</span>${r.decision && r.decision.match != null ? `<div class="tiny mt4">${r.decision.match}% match${r.decision.confidence != null ? ', ' + r.decision.confidence + '% sure' : ''}</div>` : ''}<div class="small muted">${esc(r.decision ? r.decision.summary : '')}</div></td>
       <td class="acts">${['confirmed', 'needs_review', 'disputed'].includes(r.status) ? `${amt ? `<button class="btn small" onclick="aPay('${r.id}',${amt})">Refund ${uzs(amt)}</button>` : `<button class="btn small" onclick="aUphold('${r.id}')">Uphold</button>`} <button class="btn quiet small" onclick="aReject('${r.id}')">Reject</button>` : r.status === 'paid' ? `<span class="small muted">${uzs(r.amount)}</span>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">No requests.</td></tr>'}
     </tbody></table></div>`;
 }
-async function aPay(id, amt) { const r = Store.get('reports', id); await Store.patch('reports', id, { status: 'paid', amount: amt, paidAt: now() }); await Store.patch('venues', r.venueId, { deposit: (vstate(r.venueId).deposit || 0) - amt }); toast(`Refunded ${uzs(amt)} from the owner's deposit`); }
+async function aPay(id, amt) {
+  const r = Store.get('reports', id), dep = r.fromDeposit != null ? r.fromDeposit : amt; // a booking that wasn't honoured: the held payment comes back, only the extra comes from the deposit
+  await Store.patch('reports', id, { status: 'paid', amount: amt, paidAt: now() });
+  if (dep) await Store.patch('venues', r.venueId, { deposit: (vstate(r.venueId).deposit || 0) - dep });
+  if (r.kind === 'not_honored' && r.bookingId) await Store.patch('bookings', r.bookingId, { payment: 'refunded' });
+  toast(r.kind === 'not_honored' ? `Refunded ${uzs(amt)}${dep ? `, ${uzs(dep)} of it from the owner's deposit` : ''}` : `Refunded ${uzs(amt)} from the owner's deposit`);
+}
 async function aUphold(id) { await Store.patch('reports', id, { status: 'confirmed' }); toast('Report upheld, no refund (booking had no guarantee)'); }
 async function aReject(id) { await Store.patch('reports', id, { status: 'rejected' }); toast('Report rejected'); }
 function aPlaces() {

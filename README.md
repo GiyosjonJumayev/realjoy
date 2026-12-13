@@ -8,7 +8,7 @@ RealJoy is our entry for **Lumora × Samsung IT Case Competition, Case C: Truste
 
 | Role | URL hash | What it does |
 |---|---|---|
-| Tourist | `#app` | Phone app: search, categories, filters, ad-vs-today photo slider, trust score breakdown, booking, QR or photo-GPS check-in, verified reviews, problem reports with refunds |
+| Tourist | `#app` | Phone app: search, categories, filters, ad-vs-today photo slider, trust score breakdown, guaranteed booking with a booking code and confirmation, QR or photo-GPS check-in, "Verified visit" reviews, a full refund and rebooking when a place can't take a booking, problem reports with refunds |
 | Venue owner | `#owner` → `#owner-<id>` | Dashboard: trust score and how to raise it, weekly proof video with a challenge code, daily check-in QR, today's photo, review replies, disputes, deposit |
 | Admin | `#admin` | Console: fake-review queue, refund approvals, AI photo checks for every place, area statistics for tourism bodies, demo reset |
 
@@ -24,6 +24,8 @@ All three share one live database, so a review posted on a phone shows up on the
 - **Proof videos are recorded in the app only**: the camera opens inside RealJoy (`getUserMedia` + `MediaRecorder`), there is no file upload. Recording can't start until GPS is on and within 1 km of the venue, GPS is tracked for the whole recording, and turning it off or walking away fails the video. Frames are taken from the live camera for the AI code and same-place check.
 - **QR check-in** uses a code that changes daily per venue (`dailyCode()`); yesterday's code or another venue's code is rejected.
 - **Guarantee rule**: on only while the deposit is at least 1 000 000 UZS and the last proof video is under 7 days old.
+- **Guaranteed booking**: every booking gets a code (`RJ-…`) and a confirmation screen listing what it promises. The payment is held by RealJoy and released to the place at check-in. If the place can't take the guest on arrival (no room, closed, asks for more money), the guest proves they came with a photo whose GPS and capture time put them at the place on the arrival day, and gets the full payment back, plus 20% from the owner's deposit when the booking was guaranteed. The owner can dispute, an admin approves the refund (only the 20% extra comes out of the deposit), and the trip shows guaranteed places with free rooms nearby to rebook. A guaranteed booking also keeps the "matches its listing" refund of up to 20%. Code: `app/js/booking.js`.
+- **Verified visit reviews**: only a guest whose booking was checked in (daily QR or photo location) can post a review, checked again when the review is saved. Each review carries a Verified visit badge with the stay date and how the guest checked in, and the place shows the average of verified visits only.
 
 **Sample**
 - Past reviews, past refunds, visit counts and proof-video dates (seeded by `seedData()`).
@@ -60,7 +62,7 @@ python3 tests/e2e.py            # screenshots go to tests/screenshots/
 # CHROMIUM_PATH=/path/to/chrome python3 tests/e2e.py   to use an already installed Chromium
 ```
 
-They cover 68 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page and only one review per stay; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner proof video recorded in the app with a fake test camera and GPS, blocked when location is off or away from the place; owner photo approval for a real photo from today and denial for old, AI-labelled, edited, PNG, no-camera-data, wrong-place and AI-looking photos; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
+They cover 111 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page with its Verified visit badge, only one review per stay, and no review without check-in; guaranteed booking terms, the confirmation and booking code, payment held until check-in; a "couldn't take my booking" claim refused for a photo taken elsewhere and accepted for one at the place, the refund paid with only the extra taken from the deposit, and rebooking a guaranteed place nearby; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner proof video recorded in the app with a fake test camera and GPS, blocked when location is off or away from the place; owner photo approval for a real photo from today and denial for old, AI-labelled, edited, PNG, no-camera-data, wrong-place and AI-looking photos; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
 
 ## Structure
 
@@ -74,6 +76,7 @@ app/
   js/owner.js        owner dashboard
   js/verify.js       owner photo authenticity checks and in-app video recorder with GPS
   js/admin.js        admin console
+  js/booking.js      guaranteed booking: terms, confirmation, booking not honoured with refund and rebooking, Verified visit badge
   js/main.js         router, role picker, render scheduling
   img/               venue photos, demo guest photos with EXIF GPS, demo proof video with GPS metadata
 tests/e2e.py

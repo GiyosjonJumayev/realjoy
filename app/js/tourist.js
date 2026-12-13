@@ -1,0 +1,298 @@
+/* Tourist app */
+'use strict';
+const T = {
+  f: { q: '', cat: null, area: null, maxPrice: 2000000, guaranteed: false, tags: [], sort: 'trust' },
+  sheet: false,
+  draft: { review: {}, report: {}, checkin: {} },
+  busy: {},
+  name() { try { return localStorage.getItem('rj-name') || 'Nodira A.'; } catch { return 'Nodira A.'; } },
+};
+
+/* ---------- home ---------- */
+function tFiltered() {
+  const f = T.f, q = f.q.trim().toLowerCase();
+  let list = CATALOG.filter(v =>
+    (!q || (v.name + ' ' + v.place + ' ' + v.area + ' ' + v.tags.join(' ')).toLowerCase().includes(q)) &&
+    (!f.cat || v.cat === f.cat) && (!f.area || v.area === f.area) && v.price <= f.maxPrice &&
+    (!f.guaranteed || guarantee(v.id).on) && f.tags.every(t => v.tags.includes(t)));
+  const sc = id => trust(id).score ?? -1;
+  if (f.sort === 'trust') list.sort((a, b) => sc(b.id) - sc(a.id));
+  if (f.sort === 'price') list.sort((a, b) => a.price - b.price);
+  if (f.sort === 'price-desc') list.sort((a, b) => b.price - a.price);
+  return list;
+}
+function tPlaceCard(v) {
+  const tr = trust(v.id), g = guarantee(v.id), h = honestLine(v.id);
+  return `<a class="place" href="#place-${v.id}" data-place="${v.id}">
+    <div class="ph"><img src="${esc(todayPhoto(v.id))}" alt="${esc(v.name)}, recent photo" loading="lazy">
+      <div class="score"><b>${tr.score ?? '–'}</b><span>trust</span></div>
+      <div class="proof">${g.on ? `<span class="tag good">${icon('shield')}Money-back guarantee</span>` : `<span class="tag warn">${icon('clock')}Guarantee paused</span>`}</div>
+    </div>
+    <h3>${esc(v.name)}</h3>
+    <div class="line">${esc(v.place)}</div>
+    <div class="row between mt4"><span class="tag ${h.t === 'none' ? '' : h.t}">${esc(h.text)}</span><span class="price">${uzs(v.price)}<span class="faint small"> a night</span></span></div>
+  </a>`;
+}
+function tActiveChips() {
+  const f = T.f, chips = [];
+  if (f.cat) chips.push(['cat', CATS.find(c => c.id === f.cat).name]);
+  if (f.area) chips.push(['area', f.area]);
+  if (f.guaranteed) chips.push(['guaranteed', 'Money-back guarantee']);
+  f.tags.forEach(t => chips.push(['tag:' + t, t]));
+  if (f.maxPrice < 2000000) chips.push(['price', 'Up to ' + uzs(f.maxPrice)]);
+  return chips.map(([k, l]) => `<button class="chip on" onclick="tClearFilter('${k}')">${esc(l)} ${icon('x')}</button>`).join('');
+}
+function tClearFilter(k) {
+  if (k === 'cat') T.f.cat = null; else if (k === 'area') T.f.area = null; else if (k === 'guaranteed') T.f.guaranteed = false;
+  else if (k === 'price') T.f.maxPrice = 2000000; else if (k.startsWith('tag:')) T.f.tags = T.f.tags.filter(t => t !== k.slice(4));
+  App.render();
+}
+function tHome() {
+  const list = tFiltered(), first = T.name().split(' ')[0];
+  const nFilters = (T.f.area ? 1 : 0) + (T.f.guaranteed ? 1 : 0) + T.f.tags.length + (T.f.maxPrice < 2000000 ? 1 : 0);
+  return `<div class="pad">
+    <div class="greet">Where to this weekend, ${esc(first)}?</div>
+    <label class="search field">${icon('search')}<input class="input" id="q" placeholder="Charvak, ski, pool, kids…" value="${esc(T.f.q)}" oninput="T.f.q=this.value;tRefreshList()" aria-label="Search places"></label>
+    <div class="weather" aria-label="Conditions today">${WEATHER.map(w => `<div class="wx"><div class="row between"><b>${esc(w.area)}</b><span class="temp">${w.t}</span></div><div class="muted">${icon(w.sky)} ${esc(w.text)}</div><div class="muted">${icon('car')} ${esc(w.road)}</div></div>`).join('')}</div>
+    <div class="faint tiny mt4">Sample conditions for the demo. Live version reads the forecast by coordinates.</div>
+    <div class="cats">${CATS.map(c => `<button class="cat ${T.f.cat === c.id ? 'on' : ''}" onclick="T.f.cat=T.f.cat==='${c.id}'?null:'${c.id}';App.render()" aria-pressed="${T.f.cat === c.id}"><img src="${c.img}" alt=""><span>${esc(c.name)}</span></button>`).join('')}</div>
+    <div class="listhead"><h2 id="count">${list.length} ${list.length === 1 ? 'place' : 'places'}</h2>
+      <div class="row"><select class="input" style="padding:7px 10px;width:auto" aria-label="Sort" onchange="T.f.sort=this.value;tRefreshList()">
+        <option value="trust" ${T.f.sort === 'trust' ? 'selected' : ''}>Most trusted</option><option value="price" ${T.f.sort === 'price' ? 'selected' : ''}>Cheapest</option><option value="price-desc" ${T.f.sort === 'price-desc' ? 'selected' : ''}>Most expensive</option></select>
+        <button class="btn quiet small" id="filters" onclick="T.sheet=true;App.render()">${icon('filter')}Filters${nFilters ? ' (' + nFilters + ')' : ''}</button></div></div>
+    <div class="chips">${tActiveChips()}</div>
+    <div id="list">${list.map(tPlaceCard).join('') || `<div class="empty">Nothing matches these filters.<br><button class="link mt8" onclick="tResetFilters()">Clear filters</button></div>`}</div>
+    <p class="faint tiny mt24">Places are fictional and photos are AI-generated for this demo. Destinations are real: Charvak, Chimgan and Yusufhona in Bostanliq district.</p>
+  </div>${T.sheet ? tSheet() : ''}`;
+}
+function tRefreshList() { const l = $('#list'); if (!l) return; const list = tFiltered(); l.innerHTML = list.map(tPlaceCard).join('') || `<div class="empty">Nothing matches "${esc(T.f.q)}".<br><button class="link mt8" onclick="tResetFilters()">Clear search and filters</button></div>`; $('#count').textContent = list.length + (list.length === 1 ? ' place' : ' places'); }
+function tResetFilters() { T.f = { q: '', cat: null, area: null, maxPrice: 2000000, guaranteed: false, tags: [], sort: T.f.sort }; App.render(); }
+function tSheet() {
+  const f = T.f, tags = ['Pool', 'Ski', 'Spa', 'Kids', 'Lake view', 'Gazebos'];
+  return `<div class="sheet-bg" onclick="if(event.target===this){T.sheet=false;App.render()}"><div class="sheet" role="dialog" aria-label="Filters">
+    <div class="row between"><h3>Filters</h3><button onclick="T.sheet=false;App.render()" aria-label="Close">${icon('x')}</button></div>
+    <div class="mt16"><div class="small muted" style="font-weight:600">Area</div><div class="chips">${[null, 'Charvak', 'Chimgan', 'Yusufhona'].map(a => `<button class="chip ${f.area === a ? 'on' : ''}" onclick="T.f.area=${a ? `'${a}'` : 'null'};App.render()">${a || 'Anywhere'}</button>`).join('')}</div></div>
+    <div class="mt16"><div class="small muted" style="font-weight:600">Has</div><div class="chips">${tags.map(t => `<button class="chip ${f.tags.includes(t) ? 'on' : ''}" onclick="T.f.tags=T.f.tags.includes('${t}')?T.f.tags.filter(x=>x!=='${t}'):[...T.f.tags,'${t}'];App.render()">${t}</button>`).join('')}</div></div>
+    <div class="mt16"><div class="row between small"><span class="muted" style="font-weight:600">Price a night</span><b id="pv">up to ${uzs(f.maxPrice)}</b></div>
+      <input class="range" type="range" min="800000" max="2000000" step="50000" value="${f.maxPrice}" oninput="T.f.maxPrice=+this.value;$('#pv').textContent='up to '+uzs(this.value)" onchange="App.render()" aria-label="Maximum price"></div>
+    <label class="toggle mt8"><span>Only places with a money-back guarantee</span><input type="checkbox" ${f.guaranteed ? 'checked' : ''} onchange="T.f.guaranteed=this.checked;App.render()"></label>
+    <div class="row mt16"><button class="btn quiet" onclick="tResetFilters()">Clear all</button><button class="btn block" style="flex:1" onclick="T.sheet=false;App.render()">Show ${tFiltered().length} places</button></div>
+  </div></div>`;
+}
+
+/* ---------- place ---------- */
+function tPlace(id) {
+  const v = venue(id); if (!v) return tHome();
+  const tr = trust(id), g = guarantee(id), h = honestLine(id), chk = Store.get('checks', id);
+  const revs = reviewsFor(id), shown = revs.filter(r => r.verified), unver = revs.filter(r => !r.verified);
+  const s = vstate(id);
+  return `<div style="position:relative">
+    <a class="backbtn" href="#app" aria-label="Back">${icon('back')}</a>
+    <div class="compare" id="cmp" style="--cut:50%">
+      <img src="${esc(todayPhoto(id))}" alt="Recent photo of ${esc(v.name)}"><img class="ad" src="${v.ad}" alt="Advertised photo of ${esc(v.name)}">
+      <div class="divider"></div><div class="knob">${icon('drag')}</div>
+      <span class="lbl l">In their ads</span><span class="lbl r">Recent, ${esc(ago(s.todayPhotoAt || s.lastVideoAt))}</span>
+      <span class="hint">Drag to compare</span>
+      <input type="range" min="0" max="100" value="50" aria-label="Compare advertised photo with recent photo" oninput="$('#cmp').style.setProperty('--cut',this.value+'%')">
+    </div></div>
+  <div class="pad">
+    <h1 class="ptitle">${esc(v.name)}</h1>
+    <div class="muted">${icon('pin')} ${esc(v.place)}</div>
+    <div class="verdict ${h.t}">${h.t === 'good' ? icon('check') : h.t === 'none' ? icon('clock') : icon('alert')}<div><b>${esc(h.text)}</b><p>${esc(h.sub || '')}</p></div></div>
+    <div class="block"><h2>Trust score <small>how it's worked out</small></h2>
+      <div class="panel"><div class="trust"><div class="num">${tr.score ?? '–'}<small> / 100</small></div></div>
+        <div class="small muted mt8">${g.on ? `${icon('shield')} <b style="color:var(--pine)">Money-back guarantee on.</b> ${uzs(s.deposit)} held in deposit. If the place doesn't match its listing, you get up to 20% back.` : `${icon('clock')} <b style="color:#9a6213">Guarantee paused:</b> ${esc(g.reasons.join('; '))}.`}</div>
+        <div class="mt12">${tr.parts.map(p => `<div class="factor"><span>${esc(p.label)} <span class="faint tiny">${p.w}%</span></span><b>${p.v == null ? '–' : p.v}</b><div class="bar"><i style="width:${p.v ?? 0}%;background:var(--${tone(p.v) === 'good' ? 'pine' : tone(p.v) === 'warn' ? 'apricot' : 'cherry'})"></i></div><div class="why">${esc(p.why)}</div></div>`).join('')}</div>
+      </div></div>
+    <div class="block"><h2>What they promise <small>from their listing</small></h2>
+      <div class="panel">${v.claims.map(c => `<div class="promise">${icon('flag')}<span>${esc(c)}</span></div>`).join('')}</div></div>
+    <div class="block"><h2>AI photo check <small>${chk ? esc(ago(chk.runAt)) : 'not run yet'}</small></h2>
+      <div class="panel" id="aicheck">${tCheckBody(v, chk)}</div></div>
+    <div class="block"><h2>Today</h2><div class="panel">${(() => { const w = WEATHER.find(x => x.area === v.area); return `<div class="promise">${icon(w.sky)}<span>${w.t}, ${esc(w.text)}</span></div><div class="promise">${icon('car')}<span>${esc(w.road)}</span></div><div class="promise">${icon('video')}<span>Owner's last proof video: ${esc(ago(s.lastVideoAt))}</span></div>`; })()}</div></div>
+    <div class="block" id="reviews"><h2>Reviews from guests who stayed <small>${shown.length}</small></h2>
+      <div class="panel">${shown.length ? shown.map(tReview).join('') : '<p class="muted">No verified reviews yet.</p>'}</div>
+      ${unver.length ? `<p class="faint small mt8">${unver.length} review${unver.length > 1 ? 's' : ''} from people with no verified stay ${unver.length > 1 ? 'are' : 'is'} hidden and not counted.</p>` : ''}</div>
+  </div>
+  <div class="bookbar"><div class="p"><b>${uzs(v.price)}</b><span>a night${g.on ? ', guaranteed' : ''}</span></div><a class="btn" id="bookbtn" href="#book-${id}">Book</a></div>`;
+}
+function tReview(r) {
+  return `<div class="review" data-review="${esc(r.id)}"><div class="row between"><span class="who">${esc(r.author)}</span>${stars(r.rating)}</div>
+    <div class="faint tiny">${icon('check')} Stayed here, checked in. ${esc(ago(r.createdAt))}</div>
+    <p>${esc(r.text)}</p>${r.ownerReply ? `<div class="reply"><b>Reply from the owner:</b> ${esc(r.ownerReply)}</div>` : ''}</div>`;
+}
+function tCheckBody(v, chk) {
+  const busy = T.busy['check-' + v.id];
+  if (busy) return `<div class="row">${'<span class="spin"></span>'}<span>Comparing the ad photo with the recent photo…</span></div>`;
+  const err = T.busy['checkerr-' + v.id];
+  const body = chk ? `<div class="row between"><b>${chk.match}% match</b><span class="tag ${chk.verdict === 'matches' ? 'good' : chk.verdict === 'minor_gaps' ? 'warn' : 'bad'}">${chk.verdict === 'matches' ? 'Matches' : chk.verdict === 'minor_gaps' ? 'Some gaps' : 'Misleading'}</span></div>
+     <div class="mt8">${(chk.findings || []).map(f => `<div class="finding"><span class="dot ${f.status === 'ok' ? 'good' : f.status === 'warn' ? 'warn' : 'bad'}"></span><div><b>${esc(f.title)}</b><span>${esc(f.detail)}</span></div></div>`).join('')}</div>
+     <p class="faint tiny mt8">Checked by ${esc(chk.by || 'AI')} on the photos above, ${esc(ago(chk.runAt))}.</p>`
+    : `<p class="muted small">Nobody has run the check on this place yet.</p>`;
+  return body + (err ? `<div class="note warn mt8">${esc(err)}</div>` : '') + `<button class="btn quiet small mt12" onclick="runReality('${v.id}')">${icon('camera')}${chk ? 'Check again' : 'Run the check'}</button>`;
+}
+async function runReality(id) {
+  const v = venue(id); T.busy['check-' + id] = true; T.busy['checkerr-' + id] = null; App.render();
+  try { const r = await AI.reality(v, todayPhoto(id)); await Store.set('checks', id, r); toast('Photo check saved'); }
+  catch (e) { T.busy['checkerr-' + id] = e && e.code === 'unavailable' ? "AI isn't available in this view. Open the app from Claude while signed in." : "The check didn't finish: " + (e.message || e.code || 'try again'); }
+  T.busy['check-' + id] = false; App.render();
+}
+
+/* ---------- booking ---------- */
+function tBook(id) {
+  const v = venue(id), g = guarantee(id); const d = T.draft.book || (T.draft.book = { date: 'today', nights: 1, guests: '2 adults, 2 kids' });
+  const dates = { today: 'Tonight, ' + dateStr(now()), sat: 'Sat 20 Dec', sun: 'Sun 21 Dec', nye: 'Wed 31 Dec' };
+  return `<div class="pad"><div class="row" style="padding-top:14px"><a href="#place-${id}" class="link">${icon('back')} Back</a></div>
+    <h1 class="ptitle">Book ${esc(v.name)}</h1>
+    <div class="panel mt16 stack">
+      <label class="field"><span>Arrival</span><select class="input" onchange="T.draft.book.date=this.value">${Object.entries(dates).map(([k, l]) => `<option value="${k}" ${d.date === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Nights</span><select class="input" onchange="T.draft.book.nights=+this.value;App.render()">${[1, 2, 3].map(n => `<option ${d.nights === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="field"><span>Guests</span><input class="input" value="${esc(d.guests)}" oninput="T.draft.book.guests=this.value"></label>
+    </div>
+    <div class="note ${g.on ? 'good' : 'warn'} mt12"><strong>${g.on ? 'Covered by the money-back guarantee' : 'No guarantee on this booking'}</strong>${g.on ? `If the place doesn't match its listing, report it from My trips with a photo. When the AI confirms it, up to 20% of your booking (${uzs(v.price * d.nights * .2)}) is paid back from the owner's deposit.` : `This place's guarantee is paused: ${esc(g.reasons.join('; '))}.`}</div>
+    <div class="row between mt16"><span class="muted">Total</span><b style="font-size:18px">${uzs(v.price * d.nights)}</b></div>
+    <button class="btn block mt12" id="confirmbook" onclick="tConfirmBook('${id}')">Book and pay ${uzs(v.price * d.nights)}</button>
+    <p class="faint tiny mt8" style="text-align:center">Demo, no real payment is taken.</p></div>`;
+}
+async function tConfirmBook(id) {
+  const v = venue(id), d = T.draft.book, dates = { today: now(), sat: Date.UTC(2026, 11, 20, 9), sun: Date.UTC(2026, 11, 21, 9), nye: Date.UTC(2026, 11, 31, 9) };
+  const bid = uid('bk');
+  await Store.set('bookings', bid, { venueId: id, author: T.name(), date: dates[d.date], nights: d.nights, guests: d.guests, price: v.price * d.nights, guaranteed: guarantee(id).on, status: 'booked', createdAt: now() });
+  T.draft.book = null; toast('Booked. You can find it in My trips.'); App.go('trips');
+}
+
+/* ---------- trips ---------- */
+function tTrips() {
+  const mine = Store.list('bookings').filter(b => b.author === T.name()).sort((a, b) => b.createdAt - a.createdAt);
+  return `<div class="pad"><div class="greet">My trips</div>
+    ${mine.length ? mine.map(tTrip).join('') : `<div class="empty">No trips yet.<br><a class="link" href="#app">Find a place for the weekend</a></div>`}
+    <p class="faint small mt24">Only guests who check in at the place can review it or ask for money back. Check-in uses the QR code at reception, or the location saved in a photo you take there.</p></div>`;
+}
+function tTrip(b) {
+  const v = venue(b.venueId); const reps = Store.list('reports').filter(r => r.bookingId === b.id);
+  const reviewed = Store.list('reviews').some(r => r.bookingId === b.id);
+  const statusTag = b.status === 'checked_in' ? `<span class="tag good">${icon('check')}Checked in</span>` : `<span class="tag info">Booked</span>`;
+  return `<div class="panel trip" data-trip="${b.id}"><div class="head"><img src="${esc(todayPhoto(v.id))}" alt=""><div style="flex:1"><b>${esc(v.name)}</b><span class="small muted">${dateStr(b.date)}, ${b.nights} night${b.nights > 1 ? 's' : ''}, ${uzs(b.price)}</span></div>${statusTag}</div>
+    ${b.status === 'checked_in' ? `<div class="small muted mt8">${esc(b.checkInMethod || '')}${b.checkedInAt ? ', ' + esc(ago(b.checkedInAt)) : ''}</div>` : ''}
+    ${reps.map(r => `<div class="note ${r.status === 'paid' ? 'good' : r.status === 'rejected' ? 'bad' : 'info'} mt8"><strong>${r.status === 'paid' ? uzs(r.amount) + ' paid back to you' : r.status === 'confirmed' ? 'Problem confirmed, refund of ' + uzs(r.amount) + ' waiting for approval' : r.status === 'rejected' ? 'Report not confirmed' : r.status === 'disputed' ? 'The owner disputed your report. An admin will decide.' : 'Report sent, waiting for review'}</strong>${esc(r.decision ? r.decision.summary : '')}</div>`).join('')}
+    <div class="acts ${b.status !== 'checked_in' ? 'one' : ''}">${b.status !== 'checked_in'
+      ? `<a class="btn ink" href="#checkin-${b.id}">${icon('qr')}I've arrived, check in</a>`
+      : `${reviewed ? `<a class="btn quiet" href="#place-${v.id}">See your review</a>` : `<a class="btn quiet" href="#review-${b.id}">Write a review</a>`}${reps.length ? '' : `<a class="btn warn" href="#report-${b.id}">${icon('alert')}Report a problem</a>`}`}</div></div>`;
+}
+
+/* ---------- check-in ---------- */
+function tCheckin(bid) {
+  const b = Store.get('bookings', bid); if (!b) return tTrips(); const v = venue(b.venueId); const d = T.draft.checkin;
+  return `<div class="pad"><div class="row" style="padding-top:14px"><a href="#trips" class="link">${icon('back')} My trips</a></div>
+    <h1 class="ptitle">Check in at ${esc(v.name)}</h1>
+    <div class="panel mt16"><b>Scan the QR code at reception</b><p class="small muted mt4">Take a photo of the code. It changes every day, so an old photo of it won't work.</p>
+      <label class="btn block mt12" style="cursor:pointer">${icon('camera')}Take a photo of the QR code<input type="file" accept="image/*" capture="environment" class="hidden" onchange="tCheckinQR('${bid}',this.files[0])"></label>
+      <button class="btn quiet block mt8" id="demoqr" onclick="tCheckinQR('${bid}','demo')">Use the demo QR from the owner dashboard</button></div>
+    <div class="panel mt12"><b>Or check in with a photo's location</b><p class="small muted mt4">Take any photo here with location turned on. We read where and when it was taken from the file.</p>
+      <label class="btn quiet block mt12" style="cursor:pointer">${icon('pin')}Choose a photo taken here<input type="file" accept="image/jpeg" class="hidden" id="gpsphoto" onchange="tCheckinGPS('${bid}',this.files[0])"></label></div>
+    ${d.msg ? `<div class="note ${d.ok ? 'good' : 'bad'} mt12"><strong>${d.ok ? 'Checked in' : "Couldn't check you in"}</strong>${esc(d.msg)}</div>` : ''}
+    <p class="faint tiny mt16">In the full app this also uses your phone's live location. This preview can't read live location, so it relies on the QR code or the photo file.</p></div>`;
+}
+async function tCheckinQR(bid, src) {
+  const b = Store.get('bookings', bid); let text;
+  try { text = src === 'demo' ? await decodeQR(qrDataUrl(qrText(b.venueId), 8)) : await decodeQR(src); }
+  catch (e) { T.draft.checkin = { ok: false, msg: e.message }; return App.render(); }
+  const r = validateQR(text, b.venueId);
+  if (!r.ok) { T.draft.checkin = { ok: false, msg: r.text }; return App.render(); }
+  await Store.patch('bookings', bid, { status: 'checked_in', checkedInAt: now(), checkInMethod: src === 'demo' ? 'Checked in with the venue QR (demo code)' : 'Checked in with the venue QR' });
+  T.draft.checkin = {}; toast('Checked in. Enjoy your stay.'); App.go('trips');
+}
+async function tCheckinGPS(bid, file) {
+  if (!file) return; const b = Store.get('bookings', bid), v = venue(b.venueId);
+  const meta = readExif(await file.arrayBuffer()) || {};
+  const loc = locationCheck(meta, v), tm = timeCheck(meta.date, now() - 12 * 36e5, now() + 36e5, 'the last 12 hours');
+  if (!loc.ok || !tm.ok) { T.draft.checkin = { ok: false, msg: `${loc.text}. ${tm.text}.` }; return App.render(); }
+  await Store.patch('bookings', bid, { status: 'checked_in', checkedInAt: now(), checkInMethod: `Checked in with photo location (${loc.text.toLowerCase()})` });
+  T.draft.checkin = {}; toast('Checked in by photo location'); App.go('trips');
+}
+
+/* ---------- review ---------- */
+function tReviewForm(bid) {
+  const b = Store.get('bookings', bid); if (!b) return tTrips(); const v = venue(b.venueId);
+  const d = T.draft.review[bid] || (T.draft.review[bid] = { rating: 0, text: '' });
+  return `<div class="pad"><div class="row" style="padding-top:14px"><a href="#trips" class="link">${icon('back')} My trips</a></div>
+    <h1 class="ptitle">How was ${esc(v.name)}?</h1>
+    <p class="muted mt4">Your review will show that you checked in here.</p>
+    <div class="panel mt16"><div class="ratepick" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map(n => `<button class="${n <= d.rating ? 'on' : ''}" role="radio" aria-checked="${n === d.rating}" aria-label="${n} stars" onclick="T.draft.review['${bid}'].rating=${n};App.render()"><svg class="ico fill" viewBox="0 0 24 24">${STAR}</svg></button>`).join('')}</div>
+      <label class="field mt12"><span>What should the next family know?</span><textarea class="input" id="rvtext" placeholder="Did it look like the photos? Anything you wish you'd known?" oninput="T.draft.review['${bid}'].text=this.value">${esc(d.text)}</textarea></label></div>
+    ${d.err ? `<div class="note bad mt12">${esc(d.err)}</div>` : ''}
+    <button class="btn block mt12" id="postreview" onclick="tPostReview('${bid}')">Post review</button></div>`;
+}
+async function tPostReview(bid) {
+  const b = Store.get('bookings', bid), d = T.draft.review[bid];
+  if (!d.rating) { d.err = 'Choose a star rating first.'; return App.render(); }
+  if ((d.text || '').trim().length < 10) { d.err = 'Write at least a sentence so it helps other families.'; return App.render(); }
+  const id = uid('rv');
+  const rv = { venueId: b.venueId, bookingId: bid, author: T.name(), rating: d.rating, text: d.text.trim(), verified: b.status === 'checked_in', createdAt: now(), status: 'live' };
+  await Store.set('reviews', id, rv);
+  delete T.draft.review[bid]; toast('Review posted'); App.go('place-' + b.venueId);
+  setTimeout(() => { const el = document.querySelector(`[data-review="${id}"]`); if (el) el.scrollIntoView({ block: 'center' }); }, 60);
+  AI.available().then(ok => ok && AI.review(rv, [rv.verified ? 'verified stay (QR or GPS check-in)' : 'no verified stay', 'account has 1 previous review']).then(f => Store.patch('reviews', id, { fake: f })).catch(() => {}));
+}
+
+/* ---------- report a problem ---------- */
+function tReportForm(bid) {
+  const b = Store.get('bookings', bid); if (!b) return tTrips(); const v = venue(b.venueId);
+  const d = T.draft.report[bid] || (T.draft.report[bid] = { claim: [], note: '' });
+  const busy = T.busy['report-' + bid];
+  if (busy) return `<div class="pad" style="padding-top:60px"><div class="ptitle">Checking your report</div><ul class="checklist panel mt16">${busy.map(s => `<li><span class="st">${s.state === 'done' ? `<span style="color:var(--pine)">${icon('check')}</span>` : s.state === 'fail' ? `<span style="color:var(--cherry)">${icon('x')}</span>` : '<span class="spin"></span>'}</span><div><b>${esc(s.label)}</b>${s.text ? `<div class="small muted">${esc(s.text)}</div>` : ''}</div></li>`).join('')}</ul></div>`;
+  return `<div class="pad"><div class="row" style="padding-top:14px"><a href="#trips" class="link">${icon('back')} My trips</a></div>
+    <h1 class="ptitle">What didn't match?</h1><p class="muted mt4">${esc(v.name)}, ${dateStr(b.date)}</p>
+    <div class="panel mt16"><div class="chips">${['Pool', 'Room', 'Cleanliness', 'Crowding', 'Price', 'Other'].map(c => `<button class="chip ${d.claim.includes(c) ? 'on' : ''}" onclick="tToggleClaim('${bid}','${c}')">${c}</button>`).join('')}</div>
+      <label class="field mt12"><span>Tell us briefly</span><textarea class="input" id="rpnote" placeholder="e.g. The listing shows the pool open, it was closed" oninput="T.draft.report['${bid}'].note=this.value">${esc(d.note)}</textarea></label></div>
+    <div class="panel mt12"><b>Add a photo you took there</b><p class="small muted mt4">We check where and when it was taken from the file, then compare it with their listing.</p>
+      <label class="upload mt12">${d.photo ? `<img src="${d.photo.dataUrl}" alt="Your photo"><div class="small mt8">${esc(d.photo.locText)}</div>` : `${icon('upload')}<div class="small mt4">Choose a photo</div>`}<input type="file" accept="image/*" onchange="tPickReportPhoto('${bid}',this.files[0])"></label>
+      <div class="row wrap mt8"><span class="faint tiny">Demo photos:</span><button class="link tiny" id="demophoto" onclick="tPickReportPhoto('${bid}','img/guest-${v.id === 'moviykol' ? 'moviykol' : 'sohil'}.jpg')">taken at a venue</button><button class="link tiny" onclick="tPickReportPhoto('${bid}','img/guest-wrong-place.jpg')">taken in Tashkent</button></div></div>
+    ${d.err ? `<div class="note bad mt12">${esc(d.err)}</div>` : ''}
+    <button class="btn block mt12" id="sendreport" onclick="tSendReport('${bid}')">Send report</button>
+    <p class="faint tiny mt8">${b.guaranteed ? 'This booking has the money-back guarantee: up to ' + uzs(b.price * .2) + '.' : "This booking didn't have the guarantee, so a confirmed report lowers the place's score but no refund is paid."}</p></div>`;
+}
+function tToggleClaim(bid, c) { const d = T.draft.report[bid]; d.claim = d.claim.includes(c) ? d.claim.filter(x => x !== c) : [...d.claim, c]; App.render(); }
+async function tPickReportPhoto(bid, src) {
+  if (!src) return; const b = Store.get('bookings', bid), v = venue(b.venueId), d = T.draft.report[bid];
+  const blob = typeof src === 'string' ? await urlToBlob(src) : src;
+  const meta = readExif(await blob.arrayBuffer()) || {};
+  const loc = locationCheck(meta, v), tm = timeCheck(meta.date, b.date - DAY, b.date + (b.nights + 1) * DAY, 'your stay');
+  const small = await shrink(blob, 900, .8);
+  d.photo = { ...small, meta, loc, tm, locText: `${loc.text}. ${tm.text}.` }; d.err = null; App.render();
+}
+async function tSendReport(bid) {
+  const b = Store.get('bookings', bid), v = venue(b.venueId), d = T.draft.report[bid];
+  if (!d.claim.length) { d.err = 'Pick what didn\'t match.'; return App.render(); }
+  if (!d.photo) { d.err = 'Add a photo you took there. It is how we check the problem.'; return App.render(); }
+  const steps = [{ label: 'Visit verified', state: 'done', text: b.checkInMethod || 'Checked in' }, { label: 'Photo location and time', state: 'run' }, { label: 'Comparing with the listing', state: 'wait' }];
+  T.busy['report-' + bid] = steps; App.render();
+  const locOk = d.photo.loc.ok && d.photo.tm.ok;
+  steps[1].state = locOk ? 'done' : 'fail'; steps[1].text = d.photo.locText; steps[2].state = 'run'; App.render();
+  let decision = null, status = 'needs_review';
+  if (!locOk) { decision = { match: null, confirmed: false, summary: "The photo wasn't taken at the venue during your stay, so it can't support a refund." }; status = 'rejected'; steps[2].state = 'fail'; steps[2].text = 'Skipped: the photo has to be from the venue, during your stay'; }
+  else {
+    try { decision = await AI.gap(v, d.photo.blob, d.claim, d.note, d.photo.locText); status = decision.confirmed && decision.confidence >= 60 ? 'confirmed' : decision.confirmed ? 'needs_review' : 'rejected'; steps[2].state = 'done'; steps[2].text = decision.summary; }
+    catch (e) { decision = { match: null, confirmed: false, summary: 'Sent to an admin to review by hand.' }; steps[2].state = 'done'; steps[2].text = "AI isn't available here, so an admin will review it."; }
+  }
+  App.render();
+  const amount = status === 'confirmed' && b.guaranteed ? Math.round(b.price * .2) : 0;
+  await Store.set('reports', uid('rp'), { venueId: v.id, bookingId: bid, author: b.author, claim: d.claim, note: d.note, photo: d.photo.dataUrl, photoCheck: d.photo.locText, createdAt: now(), status, amount, decision: { match: decision.match, summary: decision.summary, findings: decision.findings || [], confidence: decision.confidence ?? null } });
+  setTimeout(() => { delete T.busy['report-' + bid]; delete T.draft.report[bid]; App.go('trips'); }, 1400);
+}
+
+/* ---------- shell ---------- */
+function tShell(route) {
+  let body;
+  if (route.startsWith('place-')) body = tPlace(route.slice(6));
+  else if (route.startsWith('book-')) body = tBook(route.slice(5));
+  else if (route === 'trips') body = tTrips();
+  else if (route.startsWith('checkin-')) body = tCheckin(route.slice(8));
+  else if (route.startsWith('review-')) body = tReviewForm(route.slice(7));
+  else if (route.startsWith('report-')) body = tReportForm(route.slice(7));
+  else body = tHome();
+  const onPlace = route.startsWith('place-');
+  const tab = route === 'trips' || /^(checkin|review|report)-/.test(route) ? 'trips' : 'app';
+  return `<div class="phone">${onPlace ? '' : `<div class="t-top">${wordmark()}<a class="switch" href="#start">${esc(T.name())}, switch role</a></div>`}
+    ${body}
+    ${onPlace ? '' : `<nav class="tabbar"><button class="${tab === 'app' ? 'on' : ''}" onclick="App.go('app')">${icon('compass')}Explore</button><button class="${tab === 'trips' ? 'on' : ''}" id="tab-trips" onclick="App.go('trips')">${icon('bag')}My trips</button></nav>`}</div>`;
+}

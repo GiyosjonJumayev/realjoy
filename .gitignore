@@ -1,0 +1,6 @@
+tests/screenshots/
+__pycache__/
+.DS_Store
+node_modules/
+app/lib/
+app/fonts/

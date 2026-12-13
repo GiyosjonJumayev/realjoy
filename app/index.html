@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RealJoy</title>
+<meta name="claude:search" content="RealJoy is a hackathon prototype for trusted weekend trips around Charvak and Chimgan with three roles: a traveller phone app, a venue-owner dashboard and an admin console. Travellers compare advertised and recent photos with a drag slider, book with a money-back guarantee, check in by QR code or photo GPS, and post verified reviews. Owners prove their place with location-checked videos; admins moderate fake reviews and approve refunds. Clean lake-blue and pine-green interface.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Unbounded:wght@600;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="root"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>/* offline test fallback only */ if(!window.qrcode)document.write('<script src="lib/qrcode.js"><\/script>');if(!window.jsQR)document.write('<script src="lib/jsQR.js"><\/script>');</script>
+<script src="js/core.js"></script>
+<script src="js/tourist.js"></script>
+<script src="js/owner.js"></script>
+<script src="js/admin.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

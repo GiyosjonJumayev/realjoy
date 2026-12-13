@@ -5,6 +5,7 @@ const T = {
   sheet: false,
   draft: { review: {}, report: {}, checkin: {} },
   busy: {},
+  live: {},
   name() { try { return localStorage.getItem('rj-name') || 'Nodira A.'; } catch { return 'Nodira A.'; } },
 };
 
@@ -19,10 +20,11 @@ function tFiltered() {
   if (f.sort === 'trust') list.sort((a, b) => sc(b.id) - sc(a.id));
   if (f.sort === 'price') list.sort((a, b) => a.price - b.price);
   if (f.sort === 'price-desc') list.sort((a, b) => b.price - a.price);
+  if (f.sort === 'quiet') list.sort((a, b) => liveRank(a.id) - liveRank(b.id) || sc(b.id) - sc(a.id));
   return list;
 }
 function tPlaceCard(v) {
-  const tr = trust(v.id), g = guarantee(v.id), h = honestLine(v.id);
+  const tr = trust(v.id), g = guarantee(v.id), h = honestLine(v.id), lp = livePill(v.id);
   return `<a class="place" href="#place-${v.id}" data-place="${v.id}">
     <div class="ph"><img src="${esc(todayPhoto(v.id))}" alt="${esc(v.name)}, recent photo" loading="lazy">
       <div class="score"><b>${tr.score ?? '–'}</b><span>trust</span></div>
@@ -30,6 +32,7 @@ function tPlaceCard(v) {
     </div>
     <h3>${esc(v.name)}</h3>
     <div class="line">${esc(v.place)}</div>
+    ${lp ? `<div class="live-line ${lp.tone}" data-live="${v.id}"><i class="ldot"></i><b>${esc(lp.text)}</b><span class="faint">${esc(ago(lp.at))}</span></div>` : ''}
     <div class="row between mt4"><span class="tag ${h.t === 'none' ? '' : h.t}">${esc(h.text)}</span><span class="price">${uzs(v.price)}<span class="faint small"> a night</span></span></div>
   </a>`;
 }
@@ -58,7 +61,7 @@ function tHome() {
     <div class="cats">${CATS.map(c => `<button class="cat ${T.f.cat === c.id ? 'on' : ''}" onclick="T.f.cat=T.f.cat==='${c.id}'?null:'${c.id}';App.render()" aria-pressed="${T.f.cat === c.id}"><img src="${c.img}" alt=""><span>${esc(c.name)}</span></button>`).join('')}</div>
     <div class="listhead"><h2 id="count">${list.length} ${list.length === 1 ? 'place' : 'places'}</h2>
       <div class="row"><select class="input" style="padding:7px 10px;width:auto" aria-label="Sort" onchange="T.f.sort=this.value;tRefreshList()">
-        <option value="trust" ${T.f.sort === 'trust' ? 'selected' : ''}>Most trusted</option><option value="price" ${T.f.sort === 'price' ? 'selected' : ''}>Cheapest</option><option value="price-desc" ${T.f.sort === 'price-desc' ? 'selected' : ''}>Most expensive</option></select>
+        <option value="trust" ${T.f.sort === 'trust' ? 'selected' : ''}>Most trusted</option><option value="price" ${T.f.sort === 'price' ? 'selected' : ''}>Cheapest</option><option value="price-desc" ${T.f.sort === 'price-desc' ? 'selected' : ''}>Most expensive</option><option value="quiet" ${T.f.sort === 'quiet' ? 'selected' : ''}>Quietest now</option></select>
         <button class="btn quiet small" id="filters" onclick="T.sheet=true;App.render()">${icon('filter')}Filters${nFilters ? ' (' + nFilters + ')' : ''}</button></div></div>
     <div class="chips">${tActiveChips()}</div>
     <div id="list">${list.map(tPlaceCard).join('') || `<div class="empty">Nothing matches these filters.<br><button class="link mt8" onclick="tResetFilters()">Clear filters</button></div>`}</div>
@@ -99,6 +102,7 @@ function tPlace(id) {
     <h1 class="ptitle">${esc(v.name)}</h1>
     <div class="muted">${icon('pin')} ${esc(v.place)}</div>
     <div class="verdict ${h.t}">${h.t === 'good' ? icon('check') : h.t === 'none' ? icon('clock') : icon('alert')}<div><b>${esc(h.text)}</b><p>${esc(h.sub || '')}</p></div></div>
+    ${livePlaceBlock(id)}
     <div class="block"><h2>Trust score <small>how it's worked out</small></h2>
       <div class="panel"><div class="trust"><div class="num">${tr.score ?? '–'}<small> / 100</small></div></div>
         <div class="small muted mt8">${g.on ? `${icon('shield')} <b style="color:var(--pine)">Money-back guarantee on.</b> ${uzs(s.deposit)} held in deposit. If the place doesn't match its listing, you get up to 20% back.` : `${icon('clock')} <b style="color:#9a6213">Guarantee paused:</b> ${esc(g.reasons.join('; '))}.`}</div>
@@ -234,6 +238,7 @@ function tTrip(b) {
       canReport ? `<a class="btn warn" href="#report-${b.id}">${icon('alert')}Report a problem</a>` : ''].filter(Boolean);
     if (btns.length) acts = `<div class="acts ${btns.length === 1 ? 'one' : ''}">${btns.join('')}</div>`;
     if (!reps.length && daysAfterCheckout(b) > 7) acts += `<p class="faint tiny mt8">Problem reports close 7 days after checkout.</p>`;
+    if (phase === 'during') acts += `<a class="link small mt8" style="display:inline-flex;gap:6px" id="tripcrowd-${b.id}" href="#place-${v.id}" onclick="T.live['${v.id}']={open:true}">${icon('user')}Tell others how busy it is right now</a>`;
   }
   return `<div class="panel trip" data-trip="${b.id}" style="${cancelled ? 'opacity:.6' : ''}"><div class="head"><img src="${esc(todayPhoto(v.id))}" alt=""><div style="flex:1"><b>${esc(v.name)}</b><span class="small muted">${dateStr(b.date)}, ${b.nights} night${b.nights > 1 ? 's' : ''}${guests ? ', ' + esc(guests) : ''}<br>${uzs(b.price)}${b.guaranteed ? ', guaranteed' : ''}</span></div>${tag}</div>
     ${inn ? `<div class="small muted mt8">${esc(b.checkInMethod || '')}${b.checkedInAt ? ', ' + esc(ago(b.checkedInAt)) : ''}</div>` : ''}

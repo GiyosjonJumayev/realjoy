@@ -128,7 +128,7 @@ function seedData(base) { // base = ms timestamp for "13 Dec 2026, 12:00 Tashken
 const SEED_BASE = Date.UTC(2026, 11, 13, 7, 0, 0); // 13 Dec 2026 12:00 Tashkent
 
 /* ---------------- store: shared db when available, in-memory otherwise ---------------- */
-const COLS = ['venues', 'reviews', 'reports', 'bookings', 'checks'];
+const COLS = ['venues', 'reviews', 'reports', 'bookings', 'checks', 'pulse'];
 const Store = {
   mode: 'loading', db: null, data: {}, ready: false, stale: false,
   init(onChange) {

@@ -68,6 +68,7 @@ They cover 68 checks: filters, categories, search and sort; the photo slider; bo
 app/
   index.html
   css/app.css        design tokens and all styles
+  js/camera.js       in-app camera: live photo, video, QR scan, live GPS, fallback
   js/core.js         catalog, store (db / memory), trust formula, AI calls, EXIF + video GPS, QR
   js/tourist.js      tourist app
   js/owner.js        owner dashboard

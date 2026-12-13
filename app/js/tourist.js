@@ -247,31 +247,39 @@ function tCheckin(bid) {
   if (b.status !== 'booked' || stayPhase(b) !== 'during') return tTrips();
   return `<div class="pad"><div class="row" style="padding-top:14px"><a href="#trips" class="link">${icon('back')} My trips</a></div>
     <h1 class="ptitle">Check in at ${esc(v.name)}</h1>
-    <div class="panel mt16"><b>Scan the QR code at reception</b><p class="small muted mt4">Take a photo of the code. It changes every day, so an old photo of it won't work.</p>
-      <label class="btn block mt12" style="cursor:pointer">${icon('camera')}Take a photo of the QR code<input type="file" accept="image/*" capture="environment" class="hidden" onchange="tCheckinQR('${bid}',this.files[0])"></label>
+    <div class="panel mt16"><b>Scan the QR code at reception</b><p class="small muted mt4">The code changes every day, so an old photo of it won't work.</p>
+      <button class="btn block mt12" id="scanqr" onclick="tScanQR('${bid}')">${icon('qr')}Scan the QR code</button>
       <button class="btn quiet block mt8" id="demoqr" onclick="tCheckinQR('${bid}','demo')">Use the demo QR from the owner dashboard</button></div>
-    <div class="panel mt12"><b>Or check in with a photo's location</b><p class="small muted mt4">Take any photo here with location turned on. We read where and when it was taken from the file.</p>
-      <label class="btn quiet block mt12" style="cursor:pointer">${icon('pin')}Choose a photo taken here<input type="file" accept="image/jpeg" class="hidden" id="gpsphoto" onchange="tCheckinGPS('${bid}',this.files[0])"></label></div>
+    <div class="panel mt12"><b>Or check in with your location</b><p class="small muted mt4">Take any photo here. The app records where and when you took it.</p>
+      <button class="btn quiet block mt12" id="gpscheck" onclick="tCheckinPhoto('${bid}')">${icon('pin')}Take a photo here</button></div>
     ${d.msg ? `<div class="note ${d.ok ? 'good' : 'bad'} mt12"><strong>${d.ok ? 'Checked in' : "Couldn't check you in"}</strong>${esc(d.msg)}</div>` : ''}
-    <p class="faint tiny mt16">In the full app this also uses your phone's live location. This preview can't read live location, so it relies on the QR code or the photo file.</p></div>`;
+    <p class="faint tiny mt16">The in-app camera uses live GPS. If your browser blocks the camera, your phone's camera app is used and the location is read from the photo file instead.</p></div>`;
 }
-async function tCheckinQR(bid, src) {
+async function tScanQR(bid) {
+  const r = await Cam.open({ kind: 'qr', title: 'Scan the check-in QR', hint: 'Point the camera at the code at reception.' });
+  if (!r) return;
+  return tCheckinQR(bid, r.text == null ? 'none' : r, r.meta.source);
+}
+async function tCheckinQR(bid, src, source) {
   const b = Store.get('bookings', bid); let text;
   if (!b || b.status !== 'booked' || stayPhase(b) !== 'during') return App.go('trips');
-  try { text = src === 'demo' ? await decodeQR(qrDataUrl(qrText(b.venueId), 8)) : await decodeQR(src); }
+  try { text = src === 'demo' ? await decodeQR(qrDataUrl(qrText(b.venueId), 8)) : src === 'none' ? null : src.text; }
   catch (e) { T.draft.checkin = { ok: false, msg: e.message }; return App.render(); }
   const r = validateQR(text, b.venueId);
   if (!r.ok) { T.draft.checkin = { ok: false, msg: r.text }; return App.render(); }
-  await Store.patch('bookings', bid, { status: 'checked_in', checkedInAt: now(), checkInMethod: src === 'demo' ? 'Checked in with the venue QR (demo code)' : 'Checked in with the venue QR' });
+  const how = src === 'demo' ? 'Checked in with the venue QR (demo code)' : source === 'live' ? 'Checked in by scanning the venue QR live' : 'Checked in with a photo of the venue QR';
+  await Store.patch('bookings', bid, { status: 'checked_in', checkedInAt: now(), checkInMethod: how });
   T.draft.checkin = {}; toast('Checked in. Enjoy your stay.'); App.go('trips');
 }
-async function tCheckinGPS(bid, file) {
-  if (!file) return; const b = Store.get('bookings', bid), v = venue(b.venueId);
-  const meta = readExif(await file.arrayBuffer()) || {};
+async function tCheckinPhoto(bid) {
+  const b = Store.get('bookings', bid), v = venue(b.venueId);
+  const r = await Cam.open({ kind: 'photo', title: 'Check in with your location', hint: `Take any photo at ${v.name}.` });
+  if (!r) return;
+  const meta = r.meta || {};
   const loc = locationCheck(meta, v), tm = timeCheck(meta.date, now() - 12 * 36e5, now() + 36e5, 'the last 12 hours');
   if (!loc.ok || !tm.ok) { T.draft.checkin = { ok: false, msg: `${loc.text}. ${tm.text}.` }; return App.render(); }
-  await Store.patch('bookings', bid, { status: 'checked_in', checkedInAt: now(), checkInMethod: `Checked in with photo location (${loc.text.toLowerCase()})` });
-  T.draft.checkin = {}; toast('Checked in by photo location'); App.go('trips');
+  await Store.patch('bookings', bid, { status: 'checked_in', checkedInAt: now(), checkInMethod: `Checked in by location, ${loc.km < .1 ? 'on site' : Math.round(loc.km * 1000) + ' m from the entrance'} (${evidenceNote(meta)})` });
+  T.draft.checkin = {}; toast('Checked in by location'); App.go('trips');
 }
 
 /* ---------- review ---------- */
@@ -314,20 +322,26 @@ function tReportForm(bid) {
     <div class="panel mt16"><div class="chips">${['Pool', 'Room', 'Cleanliness', 'Crowding', 'Price', 'Other'].map(c => `<button class="chip ${d.claim.includes(c) ? 'on' : ''}" onclick="tToggleClaim('${bid}','${c}')">${c}</button>`).join('')}</div>
       <label class="field mt12"><span>Tell us briefly</span><textarea class="input" id="rpnote" placeholder="e.g. The listing shows the pool open, it was closed" oninput="T.draft.report['${bid}'].note=this.value">${esc(d.note)}</textarea></label></div>
     <div class="panel mt12"><b>Add a photo you took there</b><p class="small muted mt4">We check where and when it was taken from the file, then compare it with their listing.</p>
-      <label class="upload mt12">${d.photo ? `<img src="${d.photo.dataUrl}" alt="Your photo"><div class="small mt8">${esc(d.photo.locText)}</div>` : `${icon('upload')}<div class="small mt4">Choose a photo</div>`}<input type="file" accept="image/*" onchange="tPickReportPhoto('${bid}',this.files[0])"></label>
+      ${d.photo ? `<div class="upload mt12" style="cursor:default"><img src="${d.photo.dataUrl}" alt="Your photo"><div class="small mt8">${esc(d.photo.locText)}</div><div class="faint tiny mt4">${esc(d.photo.source)}</div>${d.photo.flags.map(f => `<div class="note warn mt8 small">${esc(f)}</div>`).join('')}</div>` : ''}
+      <button class="btn ${d.photo ? 'quiet' : ''} block mt12" id="takephoto" onclick="tReportCamera('${bid}')">${icon('camera')}${d.photo ? 'Take another photo' : 'Take a photo'}</button>
       <div class="row wrap mt8"><span class="faint tiny">Demo photos:</span><button class="link tiny" id="demophoto" onclick="tPickReportPhoto('${bid}','img/guest-${v.id === 'moviykol' ? 'moviykol' : 'sohil'}.jpg')">taken at a venue</button><button class="link tiny" onclick="tPickReportPhoto('${bid}','img/guest-wrong-place.jpg')">taken in Tashkent</button></div></div>
     ${d.err ? `<div class="note bad mt12">${esc(d.err)}</div>` : ''}
     <button class="btn block mt12" id="sendreport" onclick="tSendReport('${bid}')">Send report</button>
     <p class="faint tiny mt8">${b.guaranteed ? 'This booking has the money-back guarantee: up to ' + uzs(b.price * .2) + '.' : "This booking didn't have the guarantee, so a confirmed report lowers the place's score but no refund is paid."}</p></div>`;
 }
 function tToggleClaim(bid, c) { const d = T.draft.report[bid]; d.claim = d.claim.includes(c) ? d.claim.filter(x => x !== c) : [...d.claim, c]; App.render(); }
-async function tPickReportPhoto(bid, src) {
+async function tReportCamera(bid) {
+  const v = venue(Store.get('bookings', bid).venueId);
+  const r = await Cam.open({ kind: 'photo', title: 'Photo of the problem', hint: `Show what doesn't match the listing at ${v.name}.` });
+  if (r) tPickReportPhoto(bid, r.blob, r.meta);
+}
+async function tPickReportPhoto(bid, src, liveMeta) {
   if (!src) return; const b = Store.get('bookings', bid), v = venue(b.venueId), d = T.draft.report[bid];
   const blob = typeof src === 'string' ? await urlToBlob(src) : src;
-  const meta = readExif(await blob.arrayBuffer()) || {};
+  const meta = liveMeta && liveMeta.source === 'live' ? liveMeta : { ...(readExif(await blob.arrayBuffer()) || {}), source: 'file' };
   const loc = locationCheck(meta, v), tm = timeCheck(meta.date, arrivalTs(nightsOf(b)[0]) - 14 * 36e5, arrivalTs(nightsOf(b)[1]) + 10 * 36e5, 'your stay');
   const small = await shrink(blob, 900, .8);
-  d.photo = { ...small, meta, loc, tm, locText: `${loc.text}. ${tm.text}.` }; d.err = null; App.render();
+  d.photo = { ...small, meta, loc, tm, locText: `${loc.text}. ${tm.text}.`, source: evidenceNote(meta), flags: fileRedFlags(meta) }; d.err = null; App.render();
 }
 async function tSendReport(bid) {
   if (T.busy['report-' + bid]) return;
@@ -346,7 +360,7 @@ async function tSendReport(bid) {
   }
   App.render();
   const amount = status === 'confirmed' && b.guaranteed ? Math.round(b.price * .2) : 0;
-  await Store.set('reports', uid('rp'), { venueId: v.id, bookingId: bid, author: b.author, claim: d.claim, note: d.note, photo: d.photo.dataUrl, photoCheck: d.photo.locText, createdAt: now(), status, amount, decision: { match: decision.match, summary: decision.summary, findings: decision.findings || [], confidence: decision.confidence ?? null } });
+  await Store.set('reports', uid('rp'), { venueId: v.id, bookingId: bid, author: b.author, claim: d.claim, note: d.note, photo: d.photo.dataUrl, photoCheck: d.photo.locText + ' ' + d.photo.source + '.', photoFlags: d.photo.flags, createdAt: now(), status, amount, decision: { match: decision.match, summary: decision.summary, findings: decision.findings || [], confidence: decision.confidence ?? null } });
   setTimeout(() => { delete T.busy['report-' + bid]; delete T.draft.report[bid]; App.go('trips'); }, 1400);
 }
 

@@ -57,9 +57,10 @@ def make_photo(name, when=None, gps=SOHIL, camera=True, xmp=None, fmt='JPEG', sr
     open(path, 'wb').write(data); return path
 
 with sync_playwright() as pw:
-    # CHROMIUM_PATH lets the suite use a preinstalled browser; the fake-media flags give getUserMedia a test camera
-    br = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,
-                            args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
+    # CHROMIUM_PATH lets the suite use a preinstalled browser. The fake device gives getUserMedia a test camera,
+    # but only contexts granted 'camera' get it, so the tourist context still exercises the phone-camera fallback.
+    CHROME = os.environ.get('CHROMIUM_PATH') or None
+    br = pw.chromium.launch(executable_path=CHROME, args=['--use-fake-device-for-media-stream'])
     ctx = br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
     ctx.add_init_script(MOCK)
     p = ctx.new_page()
@@ -169,7 +170,7 @@ with sync_playwright() as pw:
     check('sohil report -> confirmed, 196 000 pending', 'refund of 196 000 UZS waiting' in txt(p))
     p.screenshot(path=f'{OUT}/11_trips_after.png', full_page=True)
     # ---------- LIVE CAMERA (fake device feeding today's QR, GPS at the venue) ----------
-    lb = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/qr.y4m'])
+    lb = pw.chromium.launch(executable_path=CHROME, args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/qr.y4m'])
     lc = lb.new_context(viewport={'width': 390, 'height': 844}, permissions=['camera', 'geolocation'], geolocation={'latitude': 41.6207, 'longitude': 69.9410, 'accuracy': 15})
     lc.add_init_script(MOCK); lp = lc.new_page()
     lp.on('pageerror', lambda e: errors.append('pageerror(live): ' + str(e)))
@@ -201,21 +202,6 @@ with sync_playwright() as pw:
     lp.goto(URL + '#checkin-' + lid3); lp.wait_for_timeout(300); lp.click('#gpscheck'); lp.wait_for_timeout(2500); lp.click('#cam-shoot'); lp.wait_for_timeout(600)
     check('LIVE: photo from Tashkent rejected', "Couldn't check you in" in txt(lp) and 'km away' in txt(lp))
     lb.close()
-    # owner live video at Sohil
-    ob = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/scene.y4m'])
-    oc = ob.new_context(viewport={'width': 1280, 'height': 860}, permissions=['camera', 'geolocation'], geolocation={'latitude': 41.6350, 'longitude': 70.0105, 'accuracy': 12})
-    oc.add_init_script(MOCK); op = oc.new_page(); op.on('pageerror', lambda e: errors.append('pageerror(ownerlive): ' + str(e)))
-    op.goto(URL + '#owner-sohil'); op.wait_for_timeout(300); op.click('#otab-proof'); op.click('#recvideo'); op.wait_for_timeout(2500)
-    check('LIVE: code overlay shown while recording', 'RJ-4817' in op.inner_text('#cam'))
-    op.click('#cam-shoot'); op.wait_for_timeout(3000)
-    op.screenshot(path=f'{OUT}/13b_live_recording.png')
-    op.click('#cam-shoot'); op.wait_for_timeout(5000)
-    t2 = txt(op)
-    check('LIVE: recorded video -> live GPS at venue', 'In-app camera, live GPS' in t2 and 'Sohil View' in t2)
-    check('LIVE: frames from recorded video', op.locator('.frames img').count() == 4)
-    check('LIVE: video accepted', 'Video accepted' in t2)
-    op.screenshot(path=f'{OUT}/13c_live_video_result.png', full_page=True)
-    ob.close()
     # ---------- OWNER ----------
     dctx = br.new_context(viewport={'width': 1440, 'height': 900}, geolocation={'latitude': SOHIL[0], 'longitude': SOHIL[1], 'accuracy': 12}, permissions=['geolocation', 'camera'])
     d = dctx.new_page()

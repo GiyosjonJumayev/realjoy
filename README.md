@@ -20,6 +20,8 @@ All three share one live database, so a review posted on a phone shows up on the
 - **Trust score** is a public formula: photo honesty 30%, proof-video freshness 20%, verified ratings 25%, confirmed problems 15%, checked-in visits 10%. Code: `trust()` in `app/js/core.js`.
 - **AI checks** send the actual images and text to Claude (vision) and store the answer: listing-vs-today photo check, refund decisions, proof-video frames (is the challenge code visible, same place?), fake-review scoring. Nothing is pre-written.
 - **Location and time** are read from the files themselves: EXIF GPS and capture time from JPEGs, ISO 6709 location and creation date from MP4/MOV. Distance to the venue must be under 1 km.
+- **Owner photo check**: a "today's photo" is approved only if it is an original camera JPEG (camera make, model and exposure settings in EXIF), taken today (Tashkent date), at the venue (EXIF GPS, or the phone's live location when the browser stripped it), with no AI labels in its metadata (IPTC `trainedAlgorithmicMedia` as used by C2PA Content Credentials, generator signatures from OpenAI, Midjourney, Stable Diffusion, Firefly, Google and others, or photo-editor signatures), and if Claude vision doesn't judge it generated, edited or a photo of a screen. Anything else is denied with the reason and never reaches guests. Code: `app/js/verify.js`.
+- **Proof videos are recorded in the app only**: the camera opens inside RealJoy (`getUserMedia` + `MediaRecorder`), there is no file upload. Recording can't start until GPS is on and within 1 km of the venue, GPS is tracked for the whole recording, and turning it off or walking away fails the video. Frames are taken from the live camera for the AI code and same-place check.
 - **QR check-in** uses a code that changes daily per venue (`dailyCode()`); yesterday's code or another venue's code is rejected.
 - **Guarantee rule**: on only while the deposit is at least 1 000 000 UZS and the last proof video is under 7 days old.
 
@@ -28,6 +30,11 @@ All three share one live database, so a review posted on a phone shows up on the
 - Venues are fictional and photos are AI-generated illustrations. The destinations (Charvak, Chimgan, Yusufhona in Bostanliq district) are real.
 - Weather and road conditions are fixed values.
 - Live phone GPS and the camera can't be used inside the Claude artifact sandbox, so check-in uses the QR photo or the photo's GPS. A deployed web or Telegram mini app would add live location.
+- Owner proof videos need the live camera and GPS, so they must be recorded from the deployed app over https (or localhost), not inside the Claude artifact sandbox.
+
+**Limits of the photo check, stated in the owner UI too**
+- No tool detects every AI image. The metadata checks catch images that carry AI labels or lack camera data; the AI visual check catches common visual signs. A skilled person can strip labels and write fake EXIF, and a GPS-spoofing app can fake browser location. That's why the photo must also be from today at the venue, videos need a fresh handwritten code, and guests can report mismatches with refunds.
+- A stronger next step is verifying C2PA signatures server-side (for phones that sign every photo, such as recent Pixel and Galaxy models) and a dedicated AI-image detection API behind a server key.
 
 ## Run it
 
@@ -48,11 +55,12 @@ Libraries load from CDNs: `qrcode-generator` and `jsQR` from jsDelivr, and the G
 End-to-end tests drive all three roles in headless Chromium, with the AI responses mocked:
 
 ```bash
-pip install playwright && playwright install chromium
+pip install playwright piexif pillow && playwright install chromium
 python3 tests/e2e.py            # screenshots go to tests/screenshots/
+# CHROMIUM_PATH=/path/to/chrome python3 tests/e2e.py   to use an already installed Chromium
 ```
 
-They cover 49 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page and only one review per stay; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner video verification reading GPS from the file; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
+They cover 68 checks: filters, categories, search and sort; the photo slider; booking; QR check-in; GPS check-in rejecting a photo from the wrong place; booking rules (no duplicate stays, different-place warning, one booking per tap, cancel, check-in only from the arrival day); a review appearing on the place page and only one review per stay; a report rejected for a wrong-location photo; a refund confirmed for a real gap; owner proof video recorded in the app with a fake test camera and GPS, blocked when location is off or away from the place; owner photo approval for a real photo from today and denial for old, AI-labelled, edited, PNG, no-camera-data, wrong-place and AI-looking photos; the trust score rising after proof; admin moderation; and no horizontal overflow on phones.
 
 ## Structure
 
@@ -63,6 +71,7 @@ app/
   js/core.js         catalog, store (db / memory), trust formula, AI calls, EXIF + video GPS, QR
   js/tourist.js      tourist app
   js/owner.js        owner dashboard
+  js/verify.js       owner photo authenticity checks and in-app video recorder with GPS
   js/admin.js        admin console
   js/main.js         router, role picker, render scheduling
   img/               venue photos, demo guest photos with EXIF GPS, demo proof video with GPS metadata

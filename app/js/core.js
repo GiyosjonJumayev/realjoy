@@ -291,14 +291,17 @@ function exifDate(s) { // "2026:12:07 14:20:11" (camera local time = Tashkent)
 function readVideoMeta(buf) { // ISO 6709 location (Apple QuickTime / ©xyz) + creation time
   const bytes = new Uint8Array(buf); const out = {};
   const scan = (a, b) => { let s = ''; for (let i = a; i < b; i++) s += String.fromCharCode(bytes[i]); return s; };
-  const n = bytes.length, txt = scan(0, Math.min(n, 600000)) + (n > 1200000 ? scan(n - 600000, n) : n > 600000 ? scan(600000, n) : '');
+  // Scan the head and tail of the file (phones often write the moov box at the end).
+  const n = bytes.length, head = Math.min(n, 600000), tailStart = n > 1200000 ? n - 600000 : head;
+  const txt = scan(0, head) + scan(tailStart, n);
+  const offsetOf = i => i < head ? i : tailStart + (i - head); // index in txt -> byte offset in buf
   const loc = /([+-]\d{1,2}\.\d{3,})([+-]\d{1,3}\.\d{3,})/.exec(txt);
   if (loc) { out.lat = parseFloat(loc[1]); out.lon = parseFloat(loc[2]); }
   const cd = /(20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d)([+-]\d\d):?(\d\d)/.exec(txt);
   if (cd) out.date = Date.parse(cd[1] + cd[2] + ':' + cd[3]);
   if (!out.date) { // mvhd creation_time (seconds since 1904)
-    const i = txt.indexOf('mvhd');
-    if (i > 0) { const dv = new DataView(buf, i + 4, 12); const ver = dv.getUint8(0); const secs = ver === 1 ? Number(dv.getBigUint64(4)) : dv.getUint32(4); if (secs > 3e9) out.date = (secs - 2082844800) * 1000; }
+    const i = txt.indexOf('mvhd'), off = offsetOf(i);
+    if (i > 0 && off + 16 <= n) { const dv = new DataView(buf, off + 4, 12); const ver = dv.getUint8(0); const secs = ver === 1 ? Number(dv.getBigUint64(4)) : dv.getUint32(4); if (secs > 3e9) out.date = (secs - 2082844800) * 1000; }
   }
   return out;
 }

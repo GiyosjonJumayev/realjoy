@@ -157,6 +157,13 @@ with sync_playwright() as pw:
     check('admin: all 4 places checked', a.locator('table.t td >> text=/\\d+%/').count() >= 4)
     a.screenshot(path=f'{OUT}/18_admin_places.png', full_page=True)
     a.click('#atab-data'); a.wait_for_timeout(100); a.screenshot(path=f'{OUT}/19_admin_data.png', full_page=True)
+    # video creation time from mvhd, wherever the moov box sits (phones often write it at the end)
+    mvhd = p.evaluate("""() => { const want = Date.UTC(2026, 11, 10, 9, 0, 0);
+      return [[500000, 1000], [1000000, 800000], [5000000, 4990000]].map(([n, pos]) => {
+        const b = new Uint8Array(n); b.set([0x6d, 0x76, 0x68, 0x64], pos);
+        new DataView(b.buffer).setUint32(pos + 8, want / 1000 + 2082844800);
+        return readVideoMeta(b.buffer).date === want; }); }""")
+    check('video: mvhd time read at file start, middle and end', all(mvhd))
     # mobile widths for dashboards
     m = br.new_page(viewport={'width': 390, 'height': 844}); m.add_init_script(MOCK)
     m.on('pageerror', lambda e: errors.append('pageerror(m): ' + str(e)))

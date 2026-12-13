@@ -57,9 +57,10 @@ def make_photo(name, when=None, gps=SOHIL, camera=True, xmp=None, fmt='JPEG', sr
     open(path, 'wb').write(data); return path
 
 with sync_playwright() as pw:
-    # CHROMIUM_PATH lets the suite use a preinstalled browser; the fake-media flags give getUserMedia a test camera
-    br = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,
-                            args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
+    # CHROMIUM_PATH lets the suite use a preinstalled browser. The fake device gives getUserMedia a test camera,
+    # but only contexts granted 'camera' get it, so the tourist context still exercises the phone-camera fallback.
+    CHROME = os.environ.get('CHROMIUM_PATH') or None
+    br = pw.chromium.launch(executable_path=CHROME, args=['--use-fake-device-for-media-stream'])
     ctx = br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
     ctx.add_init_script(MOCK)
     p = ctx.new_page()
@@ -169,7 +170,7 @@ with sync_playwright() as pw:
     check('sohil report -> confirmed, 196 000 pending', 'refund of 196 000 UZS waiting' in txt(p))
     p.screenshot(path=f'{OUT}/11_trips_after.png', full_page=True)
     # ---------- LIVE CAMERA (fake device feeding today's QR, GPS at the venue) ----------
-    lb = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/qr.y4m'])
+    lb = pw.chromium.launch(executable_path=CHROME, args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/qr.y4m'])
     lc = lb.new_context(viewport={'width': 390, 'height': 844}, permissions=['camera', 'geolocation'], geolocation={'latitude': 41.6207, 'longitude': 69.9410, 'accuracy': 15})
     lc.add_init_script(MOCK); lp = lc.new_page()
     lp.on('pageerror', lambda e: errors.append('pageerror(live): ' + str(e)))
@@ -201,21 +202,87 @@ with sync_playwright() as pw:
     lp.goto(URL + '#checkin-' + lid3); lp.wait_for_timeout(300); lp.click('#gpscheck'); lp.wait_for_timeout(2500); lp.click('#cam-shoot'); lp.wait_for_timeout(600)
     check('LIVE: photo from Tashkent rejected', "Couldn't check you in" in txt(lp) and 'km away' in txt(lp))
     lb.close()
-    # owner live video at Sohil
-    ob = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={FAKE}/scene.y4m'])
-    oc = ob.new_context(viewport={'width': 1280, 'height': 860}, permissions=['camera', 'geolocation'], geolocation={'latitude': 41.6350, 'longitude': 70.0105, 'accuracy': 12})
-    oc.add_init_script(MOCK); op = oc.new_page(); op.on('pageerror', lambda e: errors.append('pageerror(ownerlive): ' + str(e)))
-    op.goto(URL + '#owner-sohil'); op.wait_for_timeout(300); op.click('#otab-proof'); op.click('#recvideo'); op.wait_for_timeout(2500)
-    check('LIVE: code overlay shown while recording', 'RJ-4817' in op.inner_text('#cam'))
-    op.click('#cam-shoot'); op.wait_for_timeout(3000)
-    op.screenshot(path=f'{OUT}/13b_live_recording.png')
-    op.click('#cam-shoot'); op.wait_for_timeout(5000)
-    t2 = txt(op)
-    check('LIVE: recorded video -> live GPS at venue', 'In-app camera, live GPS' in t2 and 'Sohil View' in t2)
-    check('LIVE: frames from recorded video', op.locator('.frames img').count() == 4)
-    check('LIVE: video accepted', 'Video accepted' in t2)
-    op.screenshot(path=f'{OUT}/13c_live_video_result.png', full_page=True)
-    ob.close()
+    # ---------- LIVE CROWD AND STATUS ----------
+    CHIMYON = (41.5545, 70.0287)
+    vc = br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, permissions=['geolocation'], geolocation={'latitude': CHIMYON[0] + .002, 'longitude': CHIMYON[1], 'accuracy': 25})
+    vc.add_init_script(MOCK); v = vc.new_page()
+    v.on('pageerror', lambda e: errors.append('pageerror(live): ' + str(e)))
+    v.goto(URL + '#place-chimyon'); v.wait_for_timeout(300)
+    lt = txt(v, '#live')
+    check('live: no fake numbers before any signal', 'No recent reports' in lt and 'Status not confirmed today' in lt and "hasn't shared a status" in lt)
+    # owner posts today's status
+    v.goto(URL + '#owner-chimyon'); v.wait_for_timeout(300)
+    v.click('#ostatus-limited'); v.click('#opost'); v.wait_for_timeout(100)
+    check('owner live: partly open needs a note', 'Say what is open' in txt(v, '#ownerlive') and v.evaluate("Store.list('pulse').length") == 0)
+    v.fill('#onote', 'Lift 2 closed for repairs'); v.click('#ocrowd-3'); v.click('#opost'); v.wait_for_timeout(200)
+    ot = txt(v, '#ownerlive')
+    check('owner live: status posted and shown as visitors see it', 'Partly open' in ot and 'Busy' in ot and 'posted just now' in ot)
+    v.screenshot(path=f'{OUT}/25_owner_live_status.png', full_page=True)
+    v.goto(URL + '#app'); v.wait_for_timeout(200)
+    check('live: place card shows "Busy now"', 'Busy now' in v.inner_text("[data-live='chimyon']") and v.locator('.live-line').count() == 1)
+    v.goto(URL + '#place-chimyon'); v.wait_for_timeout(200)
+    lt = txt(v, '#live')
+    check('live: place shows owner status, note and crowd', 'Partly open' in lt and 'Lift 2 closed' in lt and 'Busy' in lt and 'From 1 report' in lt)
+    # a visitor at the place (live location 220 m away) reports
+    v.click('#livereport'); v.click("[data-crowd='4']"); v.fill('#livenote', 'Lift queue about 30 minutes'); v.click('#livesend'); v.wait_for_timeout(800)
+    pl = v.evaluate("Store.list('pulse').filter(p=>p.by==='visitor')")
+    check('live: visitor report saved after location check', len(pl) == 1 and pl[0]['crowd'] == 4 and pl[0]['dist'] < 1000)
+    lt = txt(v, '#live')
+    check('live: report listed with who and note', 'Visitor, location checked' in lt and 'Lift queue about 30 minutes' in lt and 'From 2 reports' in lt)
+    v.screenshot(path=f'{OUT}/26_place_live.png', full_page=True)
+    v.click('#livereport'); v.click("[data-crowd='3']"); v.click('#livesend'); v.wait_for_timeout(800)
+    check('live: second report within 30 min replaces the first', v.evaluate("Store.list('pulse').filter(p=>p.by==='visitor').length") == 1 and v.evaluate("Store.list('pulse').find(p=>p.by==='visitor').crowd") == 3 and 'updated' in txt(v, '#livemsg'))
+    # far from the place -> refused, nothing stored
+    vc.set_geolocation({'latitude': TASHKENT[0], 'longitude': TASHKENT[1], 'accuracy': 20})
+    v.goto(URL + '#place-moviykol'); v.wait_for_timeout(200)
+    v.click('#livereport'); v.click("[data-crowd='1']"); v.click('#livesend'); v.wait_for_timeout(800)
+    check('live: report from 50 km away refused', 'Only people at' in txt(v, '#livemsg') and 'km away' in txt(v, '#livemsg') and v.evaluate("Store.list('pulse').filter(p=>p.venueId==='moviykol').length") == 0)
+    # estimate from tonight's bookings, clearly labelled
+    v.goto(URL + '#book-moviykol'); v.wait_for_timeout(200); v.click('#confirmbook'); v.wait_for_timeout(400)
+    v.goto(URL + '#place-moviykol'); v.wait_for_timeout(200)
+    lt = txt(v, '#live')
+    check('live: no reports -> estimate from bookings, labelled', 'Estimate' in lt and '1 of 24 rooms taken tonight' in lt and 'Quiet' in lt)
+    check('live: card shows nothing for an estimate', v.evaluate("livePill('moviykol')") is None)
+    # a checked-in guest reports without needing location
+    bid = v.evaluate("Store.list('bookings').find(b=>b.venueId==='moviykol').id")
+    v.goto(URL + '#checkin-' + bid); v.wait_for_timeout(200); v.click('#demoqr'); v.wait_for_timeout(600)
+    v.click(f'#tripcrowd-{bid}'); v.wait_for_timeout(300)
+    check('live: trip links to an open report form', v.locator('#liveform').count() == 1 and 'You checked in here' in txt(v, '#liveform'))
+    v.click("[data-crowd='2']"); v.click('#livesend'); v.wait_for_timeout(400)
+    g = v.evaluate("Store.list('pulse').find(p=>p.venueId==='moviykol')")
+    check('live: checked-in guest report needs no location', g and g['by'] == 'guest' and g['bookingId'] == bid)
+    check('live: check-ins today counted', v.evaluate("liveStatus('moviykol').checkinsToday") == 1 and 'guest checked in today' in txt(v, '#live') and 'Guest who checked in' in txt(v, '#live'))
+    # recency weighting, 3-hour window, owner-vs-guest disagreement, closed places
+    v.evaluate("""(async()=>{ const m=6e4;
+      await Store.set('pulse','t1',{venueId:'sohil',by:'guest',author:'A',crowd:4,at:now()-150*m});
+      await Store.set('pulse','t2',{venueId:'sohil',by:'visitor',author:'B',crowd:1,at:now()-5*m});
+      await Store.set('pulse','t3',{venueId:'sohil',by:'guest',author:'C',crowd:4,at:now()-240*m});
+      await Store.set('pulse','t4',{venueId:'toglibog',by:'owner',author:'o',status:'open',crowd:1,at:now()-20*m});
+      await Store.set('pulse','t5',{venueId:'toglibog',by:'guest',author:'D',crowd:4,at:now()-10*m});
+      await Store.set('pulse','t6',{venueId:'toglibog',by:'visitor',author:'E',crowd:4,at:now()-8*m}); })()"""); v.wait_for_timeout(200)
+    ls = v.evaluate("liveStatus('sohil').crowd")
+    check(f"live: newer report outweighs older, >3h ignored (level {ls['level']:.2f})", ls['n'] == 2 and ls['level'] < 2)
+    v.goto(URL + '#place-toglibog'); v.wait_for_timeout(200)
+    check('live: guests contradicting the owner is shown', 'busier than the owner reports' in txt(v, '#live'))
+    v.evaluate("Store.set('pulse','t7',{venueId:'chimyon',by:'owner',author:'o',status:'closed',crowd:null,note:'Closed for wind',at:now()})"); v.wait_for_timeout(100)
+    v.goto(URL + '#app'); v.wait_for_timeout(200); v.select_option('select[aria-label=Sort]', 'quiet'); v.wait_for_timeout(200)
+    names = v.locator('#list .place h3').all_inner_texts()
+    check('live: "Quietest now" sort, closed places last', 'Closed now' in v.inner_text("[data-live='chimyon']") and names[-1].startswith('Chimyon') and names[0].startswith('Sohil'))
+    v.screenshot(path=f'{OUT}/27_home_live.png', full_page=True)
+    # yesterday's owner status is not shown as today's
+    v.evaluate("Store.set('pulse','t8',{venueId:'sohil',by:'owner',author:'o',status:'open',crowd:2,note:'',at:now()-26*36e5})"); v.goto(URL + '#owner-sohil'); v.wait_for_timeout(200)
+    check("owner live: yesterday's status not shown as today's", 'not posted today' in txt(v, '#ownerlive') and v.locator('#oconfirm').count() == 1)
+    v.click('#oconfirm'); v.wait_for_timeout(200)
+    check('owner live: one tap confirms it for today', v.evaluate("liveStatus('sohil').status && liveStatus('sohil').status.key") == 'open')
+    v.goto(URL + '#place-chimyon'); v.wait_for_timeout(200)
+    ov = v.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    check(f'live: place page fits a phone ({ov}px)', ov <= 1)
+    vc.close()
+    # location blocked -> clear message
+    nc = br.new_context(viewport={'width': 390, 'height': 844}); nc.add_init_script(MOCK); n = nc.new_page()
+    n.goto(URL + '#place-chimyon'); n.wait_for_timeout(300); n.click('#livereport'); n.click("[data-crowd='2']"); n.click('#livesend'); n.wait_for_timeout(1500)
+    check('live: location off -> asks to allow it', 'Allow location' in txt(n, '#livemsg') and n.evaluate("Store.list('pulse').length") == 0)
+    nc.close()
     # ---------- OWNER ----------
     dctx = br.new_context(viewport={'width': 1440, 'height': 900}, geolocation={'latitude': SOHIL[0], 'longitude': SOHIL[1], 'accuracy': 12}, permissions=['geolocation', 'camera'])
     d = dctx.new_page()

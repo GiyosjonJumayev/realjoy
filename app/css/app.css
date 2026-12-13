@@ -237,3 +237,22 @@ table.t .acts{white-space:nowrap;text-align:right}
   .mobilebar{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
 }
 @media (max-width:520px){.g4{grid-template-columns:1fr}.kpi .n{font-size:23px}}
+/* in-app camera */
+.cam{position:fixed;inset:0;z-index:150;background:#0c1418;display:flex;align-items:center;justify-content:center}
+.cam-view{position:relative;width:100%;height:100%;max-width:520px;overflow:hidden}
+.cam-view video{width:100%;height:100%;object-fit:cover;background:#000}
+.cam-top{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:16px 16px 30px;color:#fff;background:linear-gradient(180deg,rgba(0,0,0,.55),transparent)}
+.cam-top button{color:#fff}.cam-top .ico{width:26px;height:26px}
+.cam-overlay{position:absolute;top:64px;left:50%;transform:translateX(-50%);background:#fff;color:var(--ink);border-radius:12px;padding:8px 16px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.3)}
+.cam-overlay .code{font-size:30px}
+.cam-qrframe{position:absolute;top:50%;left:50%;width:62%;aspect-ratio:1;transform:translate(-50%,-55%);border:3px solid #fff;border-radius:18px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
+.cam-bottom{position:absolute;bottom:0;left:0;right:0;padding:30px 16px 26px;color:#fff;text-align:center;background:linear-gradient(0deg,rgba(0,0,0,.65),transparent)}
+.cam-geo{font-size:13px;display:inline-flex;gap:6px;align-items:center;background:rgba(0,0,0,.45);padding:5px 10px;border-radius:999px}
+.cam-hint{font-size:14px;margin-top:10px;opacity:.95}
+.cam-ctrl{margin-top:16px;display:flex;justify-content:center;align-items:center;min-height:76px}
+.cam-shutter{width:72px;height:72px;border-radius:50%;background:#fff;box-shadow:0 0 0 5px rgba(255,255,255,.35)}
+.cam-shutter.rec{background:var(--cherry)}
+.cam-shutter.rec.on{border-radius:18px;width:56px;height:56px;animation:none}
+.cam-scan{display:inline-flex;gap:8px;align-items:center;font-size:14px}
+.cam-fb{background:var(--surface);border-radius:16px;padding:22px;margin:18px;max-width:420px;width:100%}
+.cam-fb h3{font-size:18px;font-weight:600}

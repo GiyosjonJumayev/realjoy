@@ -49,7 +49,7 @@ function oProof(v) {
       <p class="small muted">Write today's code on paper, then film a short walk through the place: entrance, a room, and anything your listing promises, like the pool. Show the code on camera.</p>
       <div class="row between mt12"><span class="code" id="chcode">${esc(ch.code || '—')}</span><button class="btn quiet small" onclick="oNewCode('${v.id}')">New code</button></div>
       <p class="faint tiny mt4">Issued ${esc(ago(ch.issuedAt))}. A new code each time means an old or generated video can't pass.</p>
-      ${V && V.busy ? '' : `<div class="row wrap mt12"><label class="btn" style="cursor:pointer">${icon('video')}Record or upload video<input type="file" accept="video/*" capture="environment" class="hidden" onchange="oRunVideo('${v.id}',this.files[0])"></label>
+      ${V && V.busy ? '' : `<div class="row wrap mt12"><button class="btn" id="recvideo" onclick="oRecord('${v.id}')">${icon('video')}Record proof video</button>
         ${v.id === 'sohil' ? `<button class="btn quiet" id="democlip" onclick="oRunVideo('${v.id}','demo')">Use demo clip</button>` : ''}</div>`}
       ${V ? oVideoResult(V) : ''}
     </div>
@@ -60,7 +60,7 @@ function oProof(v) {
   </div>
   <div class="card mt16"><h3>Show how the place looks today <small>${s.todayPhotoAt ? 'updated ' + esc(ago(s.todayPhotoAt)) : 'using the last verified photo'}</small></h3>
     <div class="grid g2"><div><p class="small muted">Upload a recent photo taken on site. Its location and time are read from the file, then the AI compares it with your listing photo.</p>
-      <label class="btn quiet mt12" style="cursor:pointer">${icon('camera')}Upload today's photo<input type="file" accept="image/jpeg" class="hidden" onchange="oRunPhoto('${v.id}',this.files[0])"></label>
+      <button class="btn quiet mt12" id="todayphoto" onclick="oShootPhoto('${v.id}')">${icon('camera')}Take today's photo</button>
       ${P ? `<ul class="checklist mt12">${P.steps.map(oStep).join('')}</ul>` : ''}</div>
       <img src="${esc(todayPhoto(v.id))}" alt="Current photo shown to guests" style="border-radius:10px;width:100%;height:220px;object-fit:cover"></div>
   </div>`;
@@ -72,13 +72,23 @@ function oVideoResult(V) {
     ${V.done ? `<div class="note ${V.passed ? 'good' : 'bad'} mt12"><strong>${V.passed ? 'Video accepted' : 'Video not accepted'}</strong>${esc(V.summary)}</div>` : ''}`;
 }
 async function oNewCode(id) { const code = 'RJ-' + String(Math.floor(1000 + Math.random() * 9000)); await Store.patch('venues', id, { challenge: { code, issuedAt: now() } }); O.video = null; toast('New code: ' + code); }
-async function oRunVideo(id, file) {
+async function oRecord(id) {
+  const code = (vstate(id).challenge || {}).code;
+  const r = await Cam.open({ kind: 'video', title: 'Proof video', hint: 'Walk through the entrance, a room and the pool. Show the code on paper.', overlay: `<div class="tiny">Show this code on paper</div><div class="code">${esc(code)}</div>` });
+  if (r) oRunVideo(id, r.file, r.meta);
+}
+async function oShootPhoto(id) {
+  const r = await Cam.open({ kind: 'photo', title: "Today's photo", hint: 'Show the place as guests will find it today.' });
+  if (r) oRunPhoto(id, r.blob, r.meta);
+}
+async function oRunVideo(id, file, liveMeta) {
   const v = venue(id), s = vstate(id), code = (s.challenge || {}).code;
   if (file === 'demo') file = new File([await urlToBlob('img/verify.mp4')], 'demo-clip.mp4', { type: 'video/mp4' });
   if (!file) return;
   const steps = [{ label: 'Location and time from the video file', state: 'run' }, { label: 'Frames taken from the video', state: 'wait' }, { label: `Challenge code ${code} visible on camera`, state: 'wait' }, { label: 'Same place as your listing', state: 'wait' }];
   O.video = { busy: true, steps }; App.render();
-  const meta = readVideoMeta(await file.arrayBuffer());
+  const meta = liveMeta && liveMeta.source === 'live' ? { ...liveMeta, date: liveMeta.startedAt || liveMeta.date } : { ...readVideoMeta(await file.arrayBuffer()), source: 'file' };
+  steps[0].label = 'Location and time: ' + evidenceNote(meta);
   const loc = locationCheck(meta, v), tm = timeCheck(meta.date, (s.challenge || {}).issuedAt - 36e5, now() + 36e5, 'the time since the code was issued');
   steps[0].state = loc.ok && tm.ok ? 'done' : 'fail'; steps[0].text = `${loc.text}. ${tm.text}.`; steps[1].state = 'run'; App.render();
   let fr;
@@ -100,18 +110,21 @@ async function oFinishVideo(id, passed, summary) {
   O.video.busy = false; O.video.done = true; O.video.passed = passed; O.video.summary = summary; App.render();
   if (passed) await Store.patch('venues', id, { lastVideoAt: now(), lastVideo: { passed: true, at: now(), summary: 'Challenge code seen, GPS at venue' } });
 }
-async function oRunPhoto(id, file) {
+async function oRunPhoto(id, file, liveMeta) {
   if (!file) return; const v = venue(id);
-  const steps = [{ label: 'Location and time from the photo file', state: 'run' }, { label: 'AI compares it with your listing photo', state: 'wait' }];
+  const meta = liveMeta && liveMeta.source === 'live' ? liveMeta : { ...(readExif(await file.arrayBuffer()) || {}), source: 'file' };
+  const flags = fileRedFlags(meta);
+  const steps = [{ label: 'Location and time: ' + evidenceNote(meta), state: 'run' }, ...(flags.length ? [{ label: 'File check', state: 'warn', text: flags.join(' ') + ' An admin will review this photo.' }] : []), { label: 'AI compares it with your listing photo', state: 'wait' }];
   O.photo = { steps }; App.render();
-  const meta = readExif(await file.arrayBuffer()) || {}; const loc = locationCheck(meta, v), tm = timeCheck(meta.date, now() - 2 * DAY, now() + 36e5, 'the last 48 hours');
+  const loc = locationCheck(meta, v), tm = timeCheck(meta.date, now() - 2 * DAY, now() + 36e5, 'the last 48 hours');
+  const last = steps[steps.length - 1];
   steps[0].state = loc.ok && tm.ok ? 'done' : 'fail'; steps[0].text = `${loc.text}. ${tm.text}.`;
-  if (!(loc.ok && tm.ok)) { steps[1].state = 'fail'; steps[1].text = 'Not used: guests only see photos proven to be from your place, taken recently.'; return App.render(); }
+  if (!(loc.ok && tm.ok)) { last.state = 'fail'; last.text = 'Not used: guests only see photos proven to be from your place, taken recently.'; return App.render(); }
   const small = await shrink(file, 1100, .8);
-  await Store.patch('venues', id, { todayPhoto: small.dataUrl, todayPhotoAt: now() });
-  steps[1].state = 'run'; App.render();
-  try { const r = await AI.reality(v, small.dataUrl); await Store.set('checks', id, r); steps[1].state = 'done'; steps[1].text = `${r.match}% match. ${r.summary}`; }
-  catch { steps[1].state = 'warn'; steps[1].text = "Photo saved. AI isn't available here, so the comparison will run later."; }
+  await Store.patch('venues', id, { todayPhoto: small.dataUrl, todayPhotoAt: now(), todayPhotoSource: evidenceNote(meta), todayPhotoFlags: flags });
+  last.state = 'run'; App.render();
+  try { const r = await AI.reality(v, small.dataUrl); await Store.set('checks', id, r); last.state = 'done'; last.text = `${r.match}% match. ${r.summary}`; }
+  catch { last.state = 'warn'; last.text = "Photo saved. AI isn't available here, so the comparison will run later."; }
   App.render();
 }
 function oReviews(v) {

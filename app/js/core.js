@@ -307,7 +307,8 @@ function readVideoMeta(buf) { // ISO 6709 location (Apple QuickTime / ©xyz) + c
 }
 function km(a, b, c, d) { const R = 6371, r = x => x * Math.PI / 180; const x = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); }
 function locationCheck(meta, v) {
-  if (!meta || meta.lat == null) return { ok: false, level: 'warn', text: 'No location saved in the file. Turn on location for the camera and record again.' };
+  if (!meta || meta.lat == null) return { ok: false, level: 'warn', text: meta && meta.source === 'live' ? `No live location: ${meta.geoErr || 'allow location and try again'}` : 'No location saved in the file. Turn on location for the camera and try again.' };
+  if (meta.acc && meta.acc > 300) return { ok: false, level: 'warn', text: `Location too rough (±${meta.acc} m). Step outside for a clearer GPS signal and try again.` };
   const d = km(meta.lat, meta.lon, v.lat, v.lon);
   if (d <= 1) return { ok: true, level: 'good', km: d, text: `Taken ${d < .1 ? 'at' : Math.round(d * 1000) + ' m from'} ${v.name}` };
   if (d <= 5) return { ok: false, level: 'warn', km: d, text: `Taken ${d.toFixed(1)} km from the venue, not on site` };

@@ -27,7 +27,7 @@ All three share one live database, so a review posted on a phone shows up on the
 - Past reviews, past refunds, visit counts and proof-video dates (seeded by `seedData()`).
 - Venues are fictional and photos are AI-generated illustrations. The destinations (Charvak, Chimgan, Yusufhona in Bostanliq district) are real.
 - Weather and road conditions are fixed values.
-- Live phone GPS and the camera can't be used inside the Claude artifact sandbox, so check-in uses the QR photo or the photo's GPS. A deployed web or Telegram mini app would add live location.
+- The **in-app camera** (live viewfinder, live QR scan, proof-video recording) uses live phone GPS. Where the browser blocks the camera (for example inside the Claude preview), the app falls back to the phone's camera app and reads GPS and time from the file. Every piece of evidence records which path it came from.
 
 ## Run it
 
@@ -60,6 +60,7 @@ They cover 42 checks: filters, categories, search and sort; the photo slider; bo
 app/
   index.html
   css/app.css        design tokens and all styles
+  js/camera.js       in-app camera: live photo, video, QR scan, live GPS, fallback
   js/core.js         catalog, store (db / memory), trust formula, AI calls, EXIF + video GPS, QR
   js/tourist.js      tourist app
   js/owner.js        owner dashboard
